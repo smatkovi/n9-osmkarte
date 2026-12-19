@@ -1,0 +1,16 @@
+Package: osmkarte
+Version: @VERSION@
+Section: user/navigation
+Priority: optional
+Architecture: armel
+Depends: libqt4-declarative, libqt4-gui, libqt4-dbus, libqt4-meegographicssystemhelper, qt-components, libqtm-location, libqtm-systeminfo
+Maintainer: Sebastian Matkovich <sebastian.matkovich@gmail.com>
+Description: OpenStreetMap map, search and navigation for the N9
+ Map (OpenStreetMap, OpenTopoMap), place search, restaurants and shops
+ with opening hours, routes on foot, by bike and by car with elevation
+ profile (BRouter, Valhalla, OSRM), and turn-by-turn navigation.
+ Public servers only, no account.
+Maemo-Display-Name: OSM Karte
+Aegis-Manifest: included
+XB-Maemo-Icon-26:
+@ICON@

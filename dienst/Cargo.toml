@@ -1,0 +1,24 @@
+[package]
+name = "osm-dienst"
+version = "0.1.0"
+edition = "2021"
+
+# The network side of OSM Karte for the N9: reads requests from stdin,
+# talks to Photon (search), Valhalla (routes) and the tile servers, writes
+# compact answers to stdout (one line each, see meego/src/Dienst.h). Also a
+# small tile cache for the map on 127.0.0.1 (see kacheln.rs).
+
+[dependencies]
+# TLS through native-tls -> OpenSSL, compiled in statically: Qt 4.7 on the
+# N9 cannot do TLS 1.2.
+ureq = { version = "2.12", default-features = false, features = ["native-tls", "gzip"] }
+native-tls = { version = "0.2", features = ["vendored"] }
+url = "2"
+serde_json = "1"
+
+[profile.release]
+strip = true
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
