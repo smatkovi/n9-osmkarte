@@ -36,6 +36,8 @@ Item {
     signal leerAngetippt()
     signal ortAngetippt(int index)
     signal gehalten(real lat, real lon)
+    signal angetippt(real lat, real lon)     // only while waehlt
+    property bool waehlt: false      // picking a point: taps report coordinates
     signal bewegt()                  // moved by the user
 
     property real ursprungX: mitteX - width / 2
@@ -84,14 +86,19 @@ Item {
             neuBezug()
     }
 
-    function einpassen(r, rand) {
+    // oben/unten: pixels covered by the search bar and the bottom panel;
+    // the frame goes into the free part between them.
+    function einpassen(r, rand, oben, unten) {
         if (!r || r.n < r.s || r.o < r.w || width <= 0)
             return false
         rand = rand || 60
-        var z = K.zoomFuer(r, width - rand, height - rand - 160, minZoom, Math.min(17, maxZoom))
+        oben = oben === undefined ? 80 : oben
+        unten = unten === undefined ? 80 : unten
+        var frei = Math.max(120, height - oben - unten)
+        var z = K.zoomFuer(r, width - rand, frei - rand, minZoom, Math.min(17, maxZoom))
         zoom = z
         mitteX = (K.lonZuX(r.w, z) + K.lonZuX(r.o, z)) / 2
-        mitteY = (K.latZuY(r.n, z) + K.latZuY(r.s, z)) / 2
+        mitteY = (K.latZuY(r.n, z) + K.latZuY(r.s, z)) / 2 + (unten - oben) / 2
         neuBezug()
         return true
     }
@@ -300,6 +307,11 @@ Item {
             onClicked: {
                 if (weg > 12)
                     return
+                if (karte.waehlt) {
+                    karte.angetippt(K.yZuLat(karte.ursprungY + mouse.y, karte.zoom),
+                                    K.xZuLon(karte.ursprungX + mouse.x, karte.zoom))
+                    return
+                }
                 // nearest place within 30 px
                 var beste = -1, abst = 30 * 30
                 for (var i = 0; i < karte.orte.length; ++i) {
@@ -318,6 +330,11 @@ Item {
             onPressAndHold: {
                 if (weg > 12)
                     return
+                if (karte.waehlt) {
+                    karte.angetippt(K.yZuLat(karte.ursprungY + mouse.y, karte.zoom),
+                                    K.xZuLon(karte.ursprungX + mouse.x, karte.zoom))
+                    return
+                }
                 karte.gehalten(K.yZuLat(karte.ursprungY + mouse.y, karte.zoom),
                                K.xZuLon(karte.ursprungX + mouse.x, karte.zoom))
             }

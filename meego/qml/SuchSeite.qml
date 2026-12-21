@@ -5,7 +5,7 @@ import "karte.js" as K
 // Search for a place; without text: favourites and recent places.
 Page {
     id: seite
-    property string zweck: "ziel"       // ziel | start
+    property string zweck: "ziel"       // ziel (show the place) | start | nach (route destination)
     property variant kartenSeite: null
     property variant treffer: []
     property bool laedt: false
@@ -53,7 +53,7 @@ Page {
         TextField {
             id: feld
             anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 12 }
-            placeholderText: seite.zweck === "start" ? "Start suchen …" : "Ort, Adresse, Lokal …"
+            placeholderText: seite.zweck === "start" ? "Start suchen …" : (seite.zweck === "nach" ? "Ziel suchen …" : "Ort, Adresse, Lokal …")
             inputMethodHints: Qt.ImhNoPredictiveText
             onTextChanged: tippPause.restart()
             Keys.onReturnPressed: { tippPause.stop(); seite.suchen(); feld.platformCloseSoftwareInputPanel() }

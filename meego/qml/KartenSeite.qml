@@ -24,6 +24,7 @@ Page {
     property string routeFehler: ""
     property string art: fenster.einst.art || "fuss"
     property bool wartetAufStandort: false
+    property string kartenWahl: ""      // picking on the map: start | ziel
 
     // navigation
     property variant fort: null         // N.fortschritt(...)
@@ -39,7 +40,7 @@ Page {
     property variant zuletzt: []        // recent and favourite places
 
     tools: ToolBarLayout {
-        visible: !seite.navigiert
+        visible: !seite.navigiert && seite.kartenWahl === ""
         ToolIcon { iconId: "toolbar-search"; onClicked: seite.sucheOeffnen("ziel") }
         ToolIcon { iconId: "toolbar-directory"; onClicked: ebenenMenue.open() }
         ToolIcon { iconId: "toolbar-view-menu"; onClicked: hauptMenue.open() }
@@ -62,8 +63,12 @@ Page {
         merken(o, false)
         if (zweck === "start") {
             start = o
-            if (ziel) planen()
-            else { modus = "karte"; startMarker() }
+            planen()
+            return
+        }
+        if (zweck === "nach") {
+            ziel = o
+            planen()
             return
         }
         ort = o
@@ -190,8 +195,6 @@ Page {
 
     // ---------------------------------------------------------------- routes
 
-    function startMarker() { markerSetzen() }
-
     function markerSetzen() {
         var m = []
         if (modus === "ort" && ort)
@@ -212,18 +215,55 @@ Page {
     function vonHier(o) {
         start = o
         merken(o, false)
-        if (ziel) planen()
-        else { modus = "karte"; markerSetzen(); sucheOeffnen("ziel") }
+        planen()
+        if (!ziel) sucheOeffnen("nach")
+    }
+
+    // "Route planen" from the menu: the route panel with Von/Nach to fill in
+    function routePlanen() {
+        ort = null
+        karte.ortGewaehlt = -1
+        planen()
+    }
+
+    // Start or destination on the map: the map moves under a pin in the
+    // middle (or jumps to a tapped point), "Übernehmen" takes the middle.
+    function punktWaehlen(zweck) {
+        kartenWahl = zweck
+        folgen = false
+        var p = zweck === "start" ? start : ziel
+        if (p) karte.zentrieren(p.lat, p.lon, Math.max(karte.zoom, 16))
+        else if (zweck === "start" && fenster.standortDa)
+            karte.zentrieren(fenster.standortLat, fenster.standortLon, Math.max(karte.zoom, 16))
+    }
+
+    function punktUebernehmen() {
+        var zweck = kartenWahl
+        var lat = karte.mitteLat(), lon = karte.mitteLon()
+        kartenWahl = ""
+        var o = { name: "Punkt auf der Karte", zusatz: lat.toFixed(5) + ", " + lon.toFixed(5),
+                  art: "", lat: lat, lon: lon, osm: "" }
+        if (zweck === "start") start = o
+        else ziel = o
+        planen()
+        // a name for the point (street, place), the route stays as it is
+        fenster.frage("umkehr", { lat: lat, lon: lon }, function (ok, r) {
+            if (!ok || !r.name) return
+            var n = { name: r.name, zusatz: r.zusatz, art: r.art, lat: lat, lon: lon, osm: r.osm || "" }
+            if (zweck === "start" && start && start.lat === lat && start.lon === lon) start = n
+            else if (zweck === "ziel" && ziel && ziel.lat === lat && ziel.lon === lon) ziel = n
+        })
     }
 
     function planen() {
-        if (!ziel)
-            return
         modus = "route"
         route = null
         routeFehler = ""
+        wartetAufStandort = false
         karte.linien = []
         markerSetzen()
+        if (!ziel)
+            return
         var von = start
         if (!von) {
             if (!fenster.standortDa) {
@@ -253,7 +293,8 @@ Page {
                 N.laden(r)
                 fort = N.fortschritt(fenster.standortLat, fenster.standortLon)
             } else if (!neuBerechnung) {
-                karte.einpassen(K.rahmenUm(r.karte))
+                // the route panel with the profile takes up to 55 % below
+                karte.einpassen(K.rahmenUm(r.karte), 60, suchleiste.height + 12, seite.height * 0.55)
             }
         })
     }
@@ -382,7 +423,9 @@ Page {
         onBewegt: { seite.folgen = false; orteTimer.restart() }
         onZoomChanged: orteTimer.restart()
         onWidthChanged: orteTimer.restart()
+        waehlt: seite.kartenWahl !== ""
         onGehalten: seite.amPunkt(lat, lon)
+        onAngetippt: karte.zentrieren(lat, lon, karte.zoom)
         onOrtAngetippt: {
             var p = karte.orte[index]
             karte.ortGewaehlt = index
@@ -395,7 +438,7 @@ Page {
         }
         onLeerAngetippt: {
             if (seite.modus === "ort") {
-                seite.modus = seite.route ? "route" : "karte"
+                seite.modus = seite.route || seite.start || seite.ziel ? "route" : "karte"
                 karte.ortGewaehlt = -1
                 seite.markerSetzen()
             }
@@ -420,7 +463,7 @@ Page {
 
     Rectangle {
         id: suchleiste
-        visible: !seite.navigiert
+        visible: !seite.navigiert && seite.kartenWahl === ""
         anchors { top: parent.top; left: parent.left; right: parent.right; margins: 12 }
         height: 60
         radius: 8
@@ -431,14 +474,14 @@ Page {
             elide: Text.ElideRight
             font.pixelSize: 24
             color: seite.ziel || seite.ort ? "#222" : "#888"
-            text: seite.modus === "route" && seite.ziel ? "Nach: " + seite.ziel.name
+            text: seite.modus === "route" ? (seite.ziel ? "Nach: " + seite.ziel.name : "Ziel suchen …")
                   : (seite.modus === "ort" && seite.ort ? seite.ort.name : "Ort, Adresse, Lokal suchen …")
         }
-        MouseArea { anchors.fill: parent; onClicked: seite.sucheOeffnen("ziel") }
+        MouseArea { anchors.fill: parent; onClicked: seite.sucheOeffnen(seite.modus === "route" ? "nach" : "ziel") }
     }
 
     Text {
-        visible: !seite.navigiert && (seite.orteFehler !== "" || (karte.zoom < 16 && fenster.einst.orte_zeigen === true && seite.modus === "karte"))
+        visible: !seite.navigiert && seite.kartenWahl === "" && (seite.orteFehler !== "" || (karte.zoom < 16 && fenster.einst.orte_zeigen === true && seite.modus === "karte"))
         anchors { top: suchleiste.bottom; topMargin: 6; horizontalCenter: parent.horizontalCenter }
         width: parent.width - 40
         horizontalAlignment: Text.AlignHCenter
@@ -452,7 +495,7 @@ Page {
     // ----------------------------------------------------- buttons on the map
 
     Column {
-        anchors { right: parent.right; rightMargin: 12; bottom: unten.top; bottomMargin: 12 }
+        anchors { right: parent.right; rightMargin: 12; bottom: seite.kartenWahl !== "" ? wahlUnten.top : unten.top; bottomMargin: 12 }
         spacing: 12
         RundKnopf { text: "+"; onGeklickt: karte.zoomen(karte.zoom + 1, karte.width / 2, karte.height / 2) }
         RundKnopf { text: "−"; onGeklickt: karte.zoomen(karte.zoom - 1, karte.width / 2, karte.height / 2) }
@@ -511,7 +554,7 @@ Page {
     Rectangle {
         id: unten
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: seite.modus === "karte" ? 0 : Math.min(inhalt.height + 24, seite.height * 0.55)
+        height: seite.modus === "karte" || seite.kartenWahl !== "" ? 0 : Math.min(inhalt.height + 24, seite.height * 0.55)
         color: "#f8f8f8"
         clip: true
         Behavior on height { NumberAnimation { duration: 150 } }
@@ -602,15 +645,23 @@ Page {
                         Button { id: kRad; text: "Rad"; onClicked: seite.artSetzen("rad") }
                         Button { id: kAuto; text: "Auto"; onClicked: seite.artSetzen("auto") }
                     }
-                    Text {
-                        width: parent.width; elide: Text.ElideRight
+                    WahlZeile {
+                        width: parent.width
+                        punkt: "start"
                         text: "Von: " + (seite.start ? seite.start.name : "Mein Standort")
-                        font.pixelSize: 20; color: "#555"
+                        onGeklickt: startMenue.open()
+                    }
+                    WahlZeile {
+                        width: parent.width
+                        punkt: "ziel"
+                        leer: !seite.ziel
+                        text: seite.ziel ? "Nach: " + seite.ziel.name : "Nach: Ziel wählen …"
+                        onGeklickt: zielMenue.open()
                     }
                     Text {
                         visible: seite.wartetAufStandort
                         width: parent.width; wrapMode: Text.WordWrap
-                        text: "Warte auf den eigenen Standort … oder einen Start wählen (lange auf die Karte drücken → „Von hier“)."
+                        text: "Warte auf den eigenen Standort … oder bei „Von“ einen Start wählen."
                         font.pixelSize: 20; color: "#c5221f"
                     }
                     BusyIndicator { visible: seite.routeLaedt; running: visible }
@@ -623,7 +674,8 @@ Page {
                         visible: !!seite.route
                         text: seite.route ? K.entfernung(seite.route.laenge) + " · " + K.dauer(seite.route.dauer)
                                             + " · an " + K.uhr(seite.route.dauer) : ""
-                        font.pixelSize: 28; font.bold: true; color: "#222"
+                        width: parent.width; elide: Text.ElideRight
+                        font.pixelSize: 26; font.bold: true; color: "#222"
                     }
                     Text {
                         visible: !!seite.route
@@ -643,7 +695,7 @@ Page {
                             text: "Schritte"; width: 140; enabled: !!seite.route
                             onClicked: pageStack.push(Qt.resolvedUrl("SchritteSeite.qml"), { route: seite.route })
                         }
-                        Button { text: "⇅"; width: 70; onClicked: seite.umkehren() }
+                        Button { text: "⇅"; width: 70; enabled: !!seite.ziel; onClicked: seite.umkehren() }
                         Button { text: "✕"; width: 70; onClicked: seite.schliessen() }
                     }
                 }
@@ -672,6 +724,83 @@ Page {
         }
     }
 
+    // ------------------------------------------- picking a point on the map
+
+    Item {      // the pin in the middle of the map
+        visible: seite.kartenWahl !== ""
+        x: karte.width / 2; y: karte.height / 2
+        z: 5
+        Rectangle { width: 2; height: 60; x: -1; y: -30; color: "#80000000" }
+        Rectangle { width: 60; height: 2; x: -30; y: -1; color: "#80000000" }
+        Rectangle {
+            visible: seite.kartenWahl === "start"
+            width: 26; height: 26; radius: 13; x: -13; y: -13
+            color: "white"; border.width: 6; border.color: K.GRUEN; smooth: true
+        }
+        Item {
+            visible: seite.kartenWahl === "ziel"
+            Rectangle { width: 14; height: 14; x: -7; y: -16; rotation: 45; color: K.ROT; smooth: true }
+            Rectangle {
+                width: 30; height: 30; radius: 15; x: -15; y: -42
+                color: K.ROT; border.width: 3; border.color: "white"; smooth: true
+                Rectangle { width: 10; height: 10; radius: 5; anchors.centerIn: parent; color: "white" }
+            }
+        }
+    }
+
+    Rectangle {
+        visible: seite.kartenWahl !== ""
+        anchors { top: parent.top; left: parent.left; right: parent.right; margins: 12 }
+        height: wahlText.paintedHeight + 24
+        radius: 8
+        color: "#f7ffffff"
+        border.width: 1; border.color: "#40000000"
+        Text {
+            id: wahlText
+            anchors { left: parent.left; right: parent.right; margins: 16; verticalCenter: parent.verticalCenter }
+            wrapMode: Text.WordWrap
+            font.pixelSize: 22; color: "#222"
+            text: (seite.kartenWahl === "start" ? "Start" : "Ziel")
+                  + " wählen: Karte verschieben, bis die Stelle unter dem Kreuz liegt, oder auf die Stelle tippen."
+        }
+    }
+
+    Rectangle {
+        id: wahlUnten
+        visible: seite.kartenWahl !== ""
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        height: visible ? 96 : 0
+        color: "#f8f8f8"
+        Rectangle { width: parent.width; height: 1; color: "#30000000" }
+        Row {
+            anchors.centerIn: parent
+            spacing: 16
+            Button {
+                text: seite.kartenWahl === "start" ? "Hier starten" : "Ziel hier"
+                width: 230
+                onClicked: seite.punktUebernehmen()
+            }
+            Button { text: "Abbrechen"; width: 190; onClicked: seite.kartenWahl = "" }
+        }
+    }
+
+    Menu {
+        id: startMenue
+        MenuLayout {
+            MenuItem { text: "Mein Standort"; onClicked: { seite.start = null; seite.planen() } }
+            MenuItem { text: "Start suchen …"; onClicked: seite.sucheOeffnen("start") }
+            MenuItem { text: "Start auf der Karte wählen"; onClicked: seite.punktWaehlen("start") }
+        }
+    }
+
+    Menu {
+        id: zielMenue
+        MenuLayout {
+            MenuItem { text: "Ziel suchen …"; onClicked: seite.sucheOeffnen("nach") }
+            MenuItem { text: "Ziel auf der Karte wählen"; onClicked: seite.punktWaehlen("ziel") }
+        }
+    }
+
     QueryDialog {
         id: gpsHinweis
         titleText: "Noch kein Standort"
@@ -696,6 +825,7 @@ Page {
     Menu {
         id: hauptMenue
         MenuLayout {
+            MenuItem { text: "Route planen"; onClicked: seite.routePlanen() }
             MenuItem { text: "Favoriten und Verlauf"; onClicked: seite.sucheOeffnen("ziel") }
             MenuItem { text: "Einstellungen"; onClicked: pageStack.push(Qt.resolvedUrl("EinstellungenSeite.qml")) }
             MenuItem { text: "Über"; onClicked: ueber.open() }

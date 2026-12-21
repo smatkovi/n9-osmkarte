@@ -20,8 +20,11 @@ account, no own server.
   German, "open until 18:00" / "closed, opens Mon 08:00", phone, website,
   wheelchair access.
 * **Routes** on foot, by bike and by car with distance, time, arrival, total
-  ascent/descent and an **elevation profile**; long-press on the map for any
-  point, "Von hier" for another start.
+  ascent/descent and an **elevation profile**. Start and destination are
+  chosen in the route panel ("Von" / "Nach", or "Route planen" in the menu):
+  own position, search, or **on the map** (move the map under the pin or tap
+  the spot; the point gets a street name by reverse geocoding). Long-press on
+  the map or a place still offers "Route hierher" / "Von hier".
 * **Navigation**: next turn with arrow and distance, remaining distance and
   time, a short vibration before turns, new route when you leave it, screen
   stays on.
