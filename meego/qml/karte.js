@@ -121,7 +121,8 @@ var GRUPPEN = [
     { id: "einkauf", name: "Geschäfte", farbe: "#7b4fd6", zeichen: "G" },
     { id: "unterkunft", name: "Unterkünfte", farbe: "#8d5a3b", zeichen: "U" },
     { id: "nuetzlich", name: "Nützliches", farbe: "#00897b", zeichen: "N" },
-    { id: "sehenswert", name: "Sehenswertes", farbe: "#2e7d32", zeichen: "S" }
+    { id: "sehenswert", name: "Sehenswertes", farbe: "#2e7d32", zeichen: "S" },
+    { id: "verkehr", name: "Verkehr", farbe: "#1565c0", zeichen: "V" }
 ]
 function gruppe(id) {
     for (var i = 0; i < GRUPPEN.length; ++i)

@@ -30,7 +30,7 @@ fn verbinden(teile: &[String]) -> String {
 }
 
 /// Photon properties -> (name, zusatz, art)
-fn photon_ort(p: &Value) -> (String, String, String) {
+pub(crate) fn photon_ort(p: &Value) -> (String, String, String) {
     let strasse = {
         let s = text(p, "street");
         let n = text(p, "housenumber");
@@ -57,7 +57,7 @@ fn photon_ort(p: &Value) -> (String, String, String) {
 }
 
 /// "N123" / "W45" / "R6" from Photon's osm_type + osm_id
-fn photon_osm(p: &Value) -> String {
+pub(crate) fn photon_osm(p: &Value) -> String {
     let typ = text(p, "osm_type");
     let id = p.get("osm_id").and_then(|x| x.as_u64()).unwrap_or(0);
     if typ.is_empty() || id == 0 { String::new() } else { format!("{}{}", typ, id) }

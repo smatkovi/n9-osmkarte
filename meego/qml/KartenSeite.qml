@@ -43,6 +43,8 @@ Page {
     property real orteStand: 0
 
     property variant zuletzt: []        // recent and favourite places
+    property variant treffer: []        // a category's results on the map ("Supermärkte")
+    property string trefferTitel: ""
 
     tools: ToolBarLayout {
         visible: !seite.navigiert && seite.kartenWahl === ""
@@ -98,6 +100,9 @@ Page {
         details = null
         modus = "ort"
         karte.ortGewaehlt = -1
+        // one of the category's places on the map: drawn bigger
+        for (var i = 0; i < treffer.length && trefferTitel !== ""; ++i)
+            if (o.osm && treffer[i].osm === o.osm) { karte.ortGewaehlt = i; break }
         // a city: all of it, else the place close up
         if (!(o.rahmen && karte.einpassen({ s: o.rahmen[0], w: o.rahmen[1], n: o.rahmen[2], o: o.rahmen[3] },
                                           40, suchleiste.height + 12, seite.height * 0.4)))
@@ -186,7 +191,43 @@ Page {
         }
     }
 
+    // all places of a category on the map, instead of the usual places
+    function trefferZeigen(l, titel, einpassen) {
+        treffer = l
+        trefferTitel = titel
+        if (modus === "ort") modus = route || start || ziel ? "route" : "karte"
+        ort = null
+        markerSetzen()
+        karte.ortGewaehlt = -1
+        karte.orte = l
+        if (!einpassen || l.length === 0) return
+        // the nearest ten (the list is sorted by distance), and the phone
+        var s = 90, w = 180, n = -90, o = -180
+        var bis = Math.min(l.length, 10)
+        for (var i = 0; i < bis; ++i) {
+            s = Math.min(s, l[i].lat); n = Math.max(n, l[i].lat)
+            w = Math.min(w, l[i].lon); o = Math.max(o, l[i].lon)
+        }
+        if (fenster.standortDa) {
+            s = Math.min(s, fenster.standortLat); n = Math.max(n, fenster.standortLat)
+            w = Math.min(w, fenster.standortLon); o = Math.max(o, fenster.standortLon)
+        }
+        folgen = false
+        if (n - s < 0.002 && o - w < 0.003) karte.zentrieren((s + n) / 2, (w + o) / 2, 17)
+        else karte.einpassen({ s: s, w: w, n: n, o: o }, 50, suchleiste.height + 24, 40)
+    }
+
+    function trefferSchliessen() {
+        treffer = []
+        trefferTitel = ""
+        karte.ortGewaehlt = -1
+        if (modus === "ort") { modus = route || start || ziel ? "route" : "karte"; markerSetzen() }
+        orteFiltern()
+        orteTimer.restart()
+    }
+
     function orteLaden() {
+        if (trefferTitel !== "") return
         if (!fenster.einstDa || !fenster.einst.orte_zeigen || karte.zoom < 16 || karte.width <= 0) {
             if (karte.zoom < 15) karte.orte = []
             return
@@ -208,6 +249,7 @@ Page {
     }
 
     function orteFiltern() {
+        if (trefferTitel !== "") { karte.orte = treffer; return }
         var g = fenster.einst.gruppen || []
         var aus = []
         for (var i = 0; i < alleOrte.length; ++i) {
@@ -517,7 +559,7 @@ Page {
         onOrtAngetippt: {
             var p = karte.orte[index]
             karte.ortGewaehlt = index
-            seite.ort = { name: p.name || p.art, zusatz: p.name ? p.art : "", art: p.art,
+            seite.ort = { name: p.name || p.art, zusatz: p.zusatz || "", art: p.art,
                           lat: p.lat, lon: p.lon, osm: p.osm }
             seite.details = null
             seite.modus = "ort"
@@ -558,18 +600,27 @@ Page {
         color: "#f7ffffff"
         border.width: 1; border.color: "#40000000"
         Text {
-            anchors { left: parent.left; leftMargin: 16; right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
+            anchors { left: parent.left; leftMargin: 16; right: parent.right; rightMargin: seite.trefferTitel !== "" ? 70 : 16; verticalCenter: parent.verticalCenter }
             elide: Text.ElideRight
             font.pixelSize: 24
-            color: seite.ziel || seite.ort ? "#222" : "#888"
+            color: seite.ziel || seite.ort || seite.trefferTitel !== "" ? "#222" : "#888"
             text: seite.modus === "route" ? (seite.ziel ? "Nach: " + seite.ziel.name : "Ziel suchen …")
-                  : (seite.modus === "ort" && seite.ort ? seite.ort.name : "Ort, Adresse, Lokal suchen …")
+                  : (seite.modus === "ort" && seite.ort ? seite.ort.name
+                     : (seite.trefferTitel !== "" ? seite.trefferTitel + " · " + seite.treffer.length : "Ort, Adresse, Supermarkt …"))
         }
         MouseArea { anchors.fill: parent; onClicked: seite.sucheOeffnen(seite.modus === "route" ? "nach" : "ziel") }
+        // close the category's places
+        Item {
+            visible: seite.trefferTitel !== ""
+            anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+            width: 64
+            Text { anchors.centerIn: parent; text: "✕"; font.pixelSize: 28; color: "#555" }
+            MouseArea { anchors.fill: parent; onClicked: seite.trefferSchliessen() }
+        }
     }
 
     Text {
-        visible: !seite.navigiert && seite.kartenWahl === "" && (seite.orteFehler !== "" || (karte.zoom < 16 && fenster.einst.orte_zeigen === true && seite.modus === "karte"))
+        visible: !seite.navigiert && seite.kartenWahl === "" && seite.trefferTitel === "" && (seite.orteFehler !== "" || (karte.zoom < 16 && fenster.einst.orte_zeigen === true && seite.modus === "karte"))
         anchors { top: suchleiste.bottom; topMargin: 6; horizontalCenter: parent.horizontalCenter }
         width: parent.width - 40
         horizontalAlignment: Text.AlignHCenter
@@ -705,7 +756,7 @@ Page {
                         onLinkActivated: Qt.openUrlExternally(link)
                     }
                     Text {
-                        visible: seite.orteStand > 0 && karte.ortGewaehlt >= 0
+                        visible: seite.orteStand > 0 && karte.ortGewaehlt >= 0 && seite.trefferTitel === ""
                         text: "Ortsdaten vom " + Qt.formatDate(new Date(seite.orteStand * 1000), "d.M.yyyy")
                         font.pixelSize: 15; color: "#999"
                     }

@@ -13,6 +13,13 @@ account, no own server.
   pinch and double-tap zoom, own position with accuracy and direction.
 * **Search** as you type (Photon) or with Nominatim, biased to where you
   are; favourites and recent places.
+* **Search by category**: tap one of the buttons under the search field
+  (supermarket, bakery, restaurant, pharmacy, cash machine, toilets, fuel,
+  hut, station, ... – 48 in all) or just type it: "Supermarkt",
+  "Geldautomat", "klo", "Apotheke offen" (only places open now),
+  "superm..." while typing. The nearest places come first with address and
+  open/closed; "Karte" shows all of them on the map, and a place picked
+  from the list keeps the others around it.
 * **Places on the map** from zoom 16: restaurants/cafés/bars, shops,
   accommodation and huts, useful things (pharmacy, toilets, drinking water,
   cash machine, fuel), sights – each group can be switched off. The rim shows
@@ -122,6 +129,31 @@ account, no own server.
 * GTFS times are the operator's local time; European zones are converted
   with EU summer time rules, others with the phone's offset.
 
+## Categories in detail
+
+`dienst/src/rubrik.rs` holds the categories: each one a set of OSM tags
+(`shop=supermarket`; `highway=bus_stop` or `railway=tram_stop`; ...) and
+the words that mean it in German, English and a little Swedish. Umlauts
+and accents are folded, so "Baeckerei", "Backerei" and "Bäckerei" are the
+same; "in der Nähe", "nächste" and the like are ignored, "offen" /
+"geöffnet" keeps only places open now.
+
+The places come from two sources asked at once:
+
+* **Overpass** around the search point, 2 km, then 10 km, then 50 km until
+  enough are found. Its answer has the opening hours, so the list shows
+  open/closed and "offen" can filter.
+* **Photon**'s category filter (`include=osm.shop.supermarket`), 3, 30 and
+  120 km: under a second and seldom busy, but without opening hours (they
+  come when a place is tapped) and only places with a name or an address.
+
+Overpass wins when it answers within 6 seconds, otherwise Photon's list is
+shown. While a word is still being typed only Photon is asked, so half
+words do not take Overpass's two slots per address. Without network the
+places stored on the phone (map cache and offline areas, 15 km around) are
+searched; they hold eating and drinking, shops, accommodation and the
+useful things, not stations or doctors.
+
 ## Servers (all public, choose in the settings)
 
 | What | Default | Alternatives |
@@ -129,6 +161,7 @@ account, no own server.
 | Routes | **Automatic** (on the phone without network, in offline areas): BRouter (brouter.de; profiles hiking-mountain on foot, trekking by bike – exact elevation), Valhalla when BRouter does not answer; by car Valhalla | BRouter, Valhalla (FOSSGIS, `use_hills`, German instructions), OSRM (FOSSGIS, fast, no elevation) |
 | Public transport | Transitous (api.transitous.org, MOTIS) | the stored timetable (GTFS copies from api.transitous.org/gtfs, Trafiklab for Sweden) |
 | Search | Photon (komoot) | Nominatim |
+| Categories | Overpass and Photon at once, the stored places without network | |
 | Places | Overpass, **all servers in turn** (overpass-api.de, kumi.systems, private.coffee, mail.ru) | one fixed server |
 | Tiles | tile.openstreetmap.org | tile.opentopomap.org |
 

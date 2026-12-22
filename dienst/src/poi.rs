@@ -76,6 +76,41 @@ impl Ablage {
     }
 }
 
+impl Ablage {
+    /// The places of all stored tiles within `radius` metres (map cache
+    /// and offline areas), for searching without network.
+    pub fn gespeicherte(&self, lat: f64, lon: f64, radius: f64) -> Vec<Value> {
+        let dlat = radius / 110_540.0;
+        let dlon = radius / (111_320.0 * lat.to_radians().cos().max(0.05));
+        let (x0, y0) = kachel(lat + dlat, lon - dlon);
+        let (x1, y1) = kachel(lat - dlat, lon + dlon);
+        let mut aus = Vec::new();
+        let mut gesehen = std::collections::HashSet::new();
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                let text = match std::fs::read_to_string(self.datei(x, y)) {
+                    Ok(t) => t,
+                    Err(_) => continue,
+                };
+                let d: Value = match serde_json::from_str(&text) {
+                    Ok(d) => d,
+                    Err(_) => continue,
+                };
+                if let Some(Value::Array(l)) = d.get("elements") {
+                    for e in l {
+                        if let Some(id) = osm_id(e) {
+                            if gesehen.insert(id) {
+                                aus.push(e.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        aus
+    }
+}
+
 pub fn datei_name(x: u32, y: u32) -> String {
     format!("{}-{}-{}.json", KACHEL_Z, x, y)
 }
@@ -224,7 +259,11 @@ pub fn holen(netz: &Netz, q: &str, wahl: &str) -> Result<String, String> {
             url::form_urlencoded::byte_serialize(q.as_bytes()).collect::<String>()
         );
         match netz.senden("POST", server, &[], Rumpf::Form(form), false) {
-            Ok(a) if a.status == 200 && a.text.trim_start().starts_with('{') => return Ok(a.text),
+            // a busy server may answer 200 with no places and a remark
+            // "runtime error: ... timed out": that is no empty area
+            Ok(a) if a.status == 200 && a.text.trim_start().starts_with('{') && !laufzeitfehler(&a.text) => {
+                return Ok(a.text)
+            }
             Ok(a) => {
                 fehler.push(format!("{}: {}", kurz(server), a.status));
                 sperren(server);
@@ -242,6 +281,16 @@ pub fn holen(netz: &Netz, q: &str, wahl: &str) -> Result<String, String> {
         "Alle Overpass-Server sind gerade überlastet ({})",
         fehler.join("; ")
     ))
+}
+
+fn laufzeitfehler(text: &str) -> bool {
+    // the remark comes after the elements; only look at the end
+    let mut i = text.len().saturating_sub(600);
+    while !text.is_char_boundary(i) {
+        i += 1;
+    }
+    let ende = &text[i..];
+    ende.contains("\"remark\"") && (ende.contains("runtime error") || ende.contains("timed out") || ende.contains("out of memory"))
 }
 
 fn kurz(s: &str) -> &str {
@@ -534,6 +583,12 @@ mod tests {
         );
         assert!(abfrage((1.0, 2.0, 3.0, 4.0), Some("2026-12-01T00:00:00Z"))
             .contains("(newer:\"2026-12-01T00:00:00Z\");"));
+    }
+
+    #[test]
+    fn fehler_erkennen() {
+        assert!(laufzeitfehler(r#"{"version":0.6,"elements":[],"remark":"runtime error: Query timed out in \"query\" at line 1 after 26 seconds."}"#));
+        assert!(!laufzeitfehler(r#"{"version":0.6,"elements":[{"type":"node","id":1}]}"#));
     }
 
     #[test]

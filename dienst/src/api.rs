@@ -18,7 +18,7 @@
 
 use crate::ablage::Ablage;
 use crate::netz::Netz;
-use crate::{details, fahrplan, kacheln, oev, offline, poi, route, suche, zeit};
+use crate::{details, fahrplan, kacheln, oev, offline, poi, route, rubrik, suche, zeit};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -51,14 +51,50 @@ pub fn bearbeiten(k: &Kontext, befehl: &str, w: &Value) -> Result<Value, String>
             // without network: the names of the places of the offline areas
             let text = w.get("text").and_then(|x| x.as_str()).unwrap_or("");
             let (lat, lon) = (w.get("lat").and_then(|x| x.as_f64()), w.get("lon").and_then(|x| x.as_f64()));
-            match suche::suchen(&k.netz, w) {
-                Ok(v) => Ok(v),
-                Err(e) => {
-                    let t = offline::suchen(&k.offline, text, lat, lon);
-                    if t.is_empty() { Err(e) } else { Ok(Value::Array(t)) }
+            // a category ("Supermarkt", "WC offen"): the nearest such places first
+            let mut aus: Vec<Value> = Vec::new();
+            let mut rubrik_fehler = String::new();
+            let mut rubrik_genau = false; // a whole category word, and the search worked
+            let treffer = rubrik::erkennen(text);
+            if let Some(t) = &treffer {
+                match rubrik::suchen(&k.netz, &k.orte, t, w) {
+                    Ok(l) => {
+                        rubrik_genau = t.genau;
+                        if l.is_empty() {
+                            rubrik_fehler = format!("Keine {} in der Nähe gefunden", t.rubrik.mehrzahl);
+                        }
+                        aus = l;
+                    }
+                    Err(e) => rubrik_fehler = e,
                 }
             }
+            if rubrik_genau {
+                // places merely named "Hütte" far away are no help here
+                return if aus.is_empty() { Err(rubrik_fehler) } else { Ok(Value::Array(aus)) };
+            }
+            // then the places by name
+            let namen = match suche::suchen(&k.netz, w) {
+                Ok(Value::Array(l)) => Ok(l),
+                Ok(_) => Ok(Vec::new()),
+                Err(e) => {
+                    let t = offline::suchen(&k.offline, text, lat, lon);
+                    if t.is_empty() { Err(e) } else { Ok(t) }
+                }
+            };
+            match namen {
+                Ok(l) => {
+                    let schon: std::collections::HashSet<String> =
+                        aus.iter().filter_map(|o| o.get("osm").and_then(|x| x.as_str()).map(|s| s.to_string())).collect();
+                    aus.extend(l.into_iter().filter(|o| {
+                        o.get("osm").and_then(|x| x.as_str()).map(|s| s.is_empty() || !schon.contains(s)).unwrap_or(true)
+                    }));
+                }
+                Err(e) if aus.is_empty() => return Err(if rubrik_fehler.is_empty() { e } else { rubrik_fehler }),
+                Err(_) => {}
+            }
+            Ok(Value::Array(aus))
         }
+        "rubriken" => Ok(rubrik::liste()),
         "umkehr" => suche::umkehren(&k.netz, w),
         "route" => route::planen(&k.netz, w, &k.offline.wege()),
         "oev" => {

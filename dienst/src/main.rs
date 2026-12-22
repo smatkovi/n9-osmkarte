@@ -21,6 +21,7 @@ mod offline;
 mod poi;
 mod polylinie;
 mod route;
+mod rubrik;
 mod suche;
 mod zeit;
 
