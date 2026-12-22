@@ -70,7 +70,7 @@ fn punkte_lesen(w: &Value) -> Result<Vec<(f64, f64)>, String> {
     Ok(aus)
 }
 
-fn luftlinie(a: (f64, f64), b: (f64, f64)) -> f64 {
+pub(crate) fn luftlinie(a: (f64, f64), b: (f64, f64)) -> f64 {
     let k = ((a.0 + b.0) / 2.0).to_radians().cos();
     let dx = (b.1 - a.1) * k * 111_320.0;
     let dy = (b.0 - a.0) * 110_540.0;
@@ -454,7 +454,7 @@ fn osrm_text(s: &Value, letztes_bein: bool) -> (String, &'static str, Option<f64
 
 /// Thins the line but keeps every step's point; returns the new line and
 /// the new index of each step.
-fn duennen_mit_schritten(p: &[(f64, f64)], pflicht: &[usize], toleranz: f64) -> (Vec<(f64, f64)>, Vec<usize>) {
+pub(crate) fn duennen_mit_schritten(p: &[(f64, f64)], pflicht: &[usize], toleranz: f64) -> (Vec<(f64, f64)>, Vec<usize>) {
     let mut marken: Vec<usize> = pflicht.iter().map(|&i| i.min(p.len() - 1)).collect();
     marken.push(0);
     marken.push(p.len() - 1);

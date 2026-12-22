@@ -25,6 +25,14 @@ account, no own server.
   own position, search, or **on the map** (move the map under the pin or tap
   the spot; the point gets a street name by reverse geocoding). Long-press on
   the map or a place still offers "Route hierher" / "Von hier".
+* **Public transport** ("Öffis" in the route panel): connections with
+  walking to and from the stops, changes, platforms, the line colours of the
+  operator and live delays where they are published; leave now or leave /
+  arrive at a chosen time, earlier / later connections, every leg with its
+  stops in "Details", the legs drawn on the map in their line colours.
+  "Abfahrten" in the panel of a stop or station shows its next departures.
+  From [Transitous](https://transitous.org), the community's free routing
+  over the open timetables of most countries (no account, no own server).
 * **Navigation**: next turn with arrow and distance, remaining distance and
   time, a short vibration before turns, new route when you leave it, screen
   stays on.
@@ -63,6 +71,7 @@ account, no own server.
 | What | Default | Alternatives |
 |---|---|---|
 | Routes | **Automatic**: BRouter (brouter.de; profiles hiking-mountain on foot, trekking by bike – exact elevation), Valhalla when BRouter does not answer; by car Valhalla | BRouter, Valhalla (FOSSGIS, `use_hills`, German instructions), OSRM (FOSSGIS, fast, no elevation) |
+| Public transport | Transitous (api.transitous.org, MOTIS) | – |
 | Search | Photon (komoot) | Nominatim |
 | Places | Overpass, **all servers in turn** (overpass-api.de, kumi.systems, private.coffee, mail.ru) | one fixed server |
 | Tiles | tile.openstreetmap.org | tile.opentopomap.org |
@@ -115,7 +124,9 @@ GPS check on the phone: `/opt/osmkarte/bin/osmkarte --gps-test`.
 
 © OpenStreetMap contributors (ODbL). Tiles: OpenStreetMap, OpenTopoMap
 (CC-BY-SA). Search: Photon, Nominatim. Routes: BRouter, Valhalla and OSRM
-(FOSSGIS servers). Places: Overpass API.
+(FOSSGIS servers). Places: Overpass API. Public transport: Transitous
+(timetables of the operators, see transitous.org for the sources and their
+licences).
 
 ## License
 

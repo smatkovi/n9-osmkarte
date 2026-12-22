@@ -1,6 +1,6 @@
 [package]
 name = "osm-dienst"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 
 # The network side of OSM Karte for the N9: reads requests from stdin,

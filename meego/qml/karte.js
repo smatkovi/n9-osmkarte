@@ -93,7 +93,28 @@ function uhr(sekundenAbJetzt) {
     return Qt.formatTime(d, "hh:mm")
 }
 
-var ARTEN = { fuss: "Zu Fuß", rad: "Fahrrad", auto: "Auto" }
+var ARTEN = { fuss: "Zu Fuß", rad: "Fahrrad", auto: "Auto", oev: "Öffis" }
+
+// public transport: the line's own colour, else one per kind
+var OEV = { bus: "#00838f", tram: "#c62828", ubahn: "#1565c0", sbahn: "#2e7d32", zug: "#6d4c41",
+            faehre: "#0277bd", seilbahn: "#ef6c00", flug: "#455a64", sonst: "#555555" }
+function oevFarbe(b) { return b.farbe ? b.farbe : (OEV[b.art] || OEV.sonst) }
+
+// unix seconds -> "14:05", with the day when it is not today
+function zeitpunkt(t) {
+    var d = new Date(t * 1000), heute = new Date()
+    var uhr = Qt.formatTime(d, "hh:mm")
+    if (d.toDateString() === heute.toDateString()) return uhr
+    var morgen = new Date(heute.getTime() + 86400000)
+    if (d.toDateString() === morgen.toDateString()) return "morgen " + uhr
+    return Qt.formatDate(d, "d.M.") + " " + uhr
+}
+function uhrzeit(t) { return Qt.formatTime(new Date(t * 1000), "hh:mm") }
+// "+3" for a delay of three minutes, "" when on time or unknown
+function verspaetung(ist, plan) {
+    var m = Math.round((ist - plan) / 60)
+    return m > 0 ? "+" + m : (m < 0 ? "" + m : "")
+}
 
 var GRUPPEN = [
     { id: "essen", name: "Lokale", farbe: "#e67e22", zeichen: "L" },

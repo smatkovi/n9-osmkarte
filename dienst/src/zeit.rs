@@ -185,3 +185,26 @@ mod tests {
         assert_eq!(datum_aus_tagen(letzter_sonntag(2026, 10)), (2026, 10, 25));
     }
 }
+
+/// The phone's offset from UTC in seconds, as the UI last sent it
+/// ("versatz" in a request); i64::MIN = not known yet (then Vienna's).
+static ORT_VERSATZ: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
+
+pub fn versatz_setzen(s: i64) {
+    if s.abs() <= 14 * 3600 {
+        ORT_VERSATZ.store(s, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub fn ort_versatz(utc: i64) -> i64 {
+    match ORT_VERSATZ.load(std::sync::atomic::Ordering::Relaxed) {
+        i64::MIN => wien_versatz(utc),
+        v => v,
+    }
+}
+
+/// Unix seconds -> "09:26" in the phone's time zone.
+pub fn uhrzeit_ort(utc: i64) -> String {
+    let sek = (utc + ort_versatz(utc)).rem_euclid(86400);
+    format!("{:02}:{:02}", sek / 3600, sek / 60 % 60)
+}

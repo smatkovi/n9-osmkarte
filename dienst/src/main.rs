@@ -14,6 +14,7 @@ mod api;
 mod details;
 mod kacheln;
 mod netz;
+mod oev;
 mod offline;
 mod poi;
 mod polylinie;

@@ -5,6 +5,8 @@
 //!   suche   {text, lat?, lon?}   [{name, zusatz, art, lat, lon}]
 //!   umkehr  {lat, lon}           {name, zusatz}  (place under a long press)
 //!   route   {art, punkte, berge} route with steps, see route.rs
+//!   oev     {von, nach, zeit?, ankunft?, cursor?} public transport, see oev.rs
+//!   abfahrten {lat, lon, zeit?} departures at the nearest stop
 //!   details {osm, wochentag, minute} opening hours etc., see details.rs
 //!   poi     {s, w, n, o, wochentag, minute, server} places on the map, see poi.rs
 //!   orte_lesen / orte_schreiben  favourites and recent places (JSON list)
@@ -15,7 +17,7 @@
 
 use crate::ablage::Ablage;
 use crate::netz::Netz;
-use crate::{details, kacheln, offline, poi, route, suche};
+use crate::{details, kacheln, oev, offline, poi, route, suche, zeit};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -35,6 +37,10 @@ impl Kontext {
 }
 
 pub fn bearbeiten(k: &Kontext, befehl: &str, w: &Value) -> Result<Value, String> {
+    // the phone's time zone, for times written into texts
+    if let Some(v) = w.get("versatz").and_then(|x| x.as_i64()) {
+        zeit::versatz_setzen(v);
+    }
     match befehl {
         "start" => {
             let port = kacheln::port(k.ablage.kacheln(), k.offline.kacheln(), k.netz.clone())?;
@@ -54,6 +60,8 @@ pub fn bearbeiten(k: &Kontext, befehl: &str, w: &Value) -> Result<Value, String>
         }
         "umkehr" => suche::umkehren(&k.netz, w),
         "route" => route::planen(&k.netz, w),
+        "oev" => oev::transitous(&k.netz, w),
+        "abfahrten" => oev::abfahrten(&k.netz, w),
         "details" => {
             let osm = w.get("osm").and_then(|x| x.as_str()).unwrap_or("");
             let mut bekannt = k.orte.tags.lock().unwrap_or_else(|e| e.into_inner()).get(osm).cloned();
@@ -109,7 +117,8 @@ fn einstellungen(k: &Kontext) -> Value {
         "suchdienst": "photon",      // photon | nominatim
         "berge": 0.5,                // 0 = hills do not matter, 1 = avoid them
         "ebene": "osm",              // osm | topo
-        "art": "fuss",               // fuss | rad | auto
+        "art": "fuss",               // fuss | rad | auto | oev
+        "oev_quelle": "auto",        // auto | online | offline
         "vibration": true,           // short buzz before a turn
         "wach": true,                // screen stays on while navigating
         "sparsam": false,            // half the tiles (one zoom level lower)

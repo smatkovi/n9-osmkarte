@@ -25,6 +25,11 @@ Page {
     property string art: fenster.einst.art || "fuss"
     property bool wartetAufStandort: false
     property string kartenWahl: ""      // picking on the map: start | ziel
+    // public transport: the answer with its connections, the one shown
+    property variant oev: null
+    property int oevWahl: -1
+    property real oevZeit: 0            // unix seconds, 0 = now
+    property bool oevAnkunft: false     // oevZeit is the arrival
 
     // navigation
     property variant fort: null         // N.fortschritt(...)
@@ -281,6 +286,8 @@ Page {
     function planen() {
         modus = "route"
         route = null
+        oev = null
+        oevWahl = -1
         routeFehler = ""
         wartetAufStandort = false
         karte.linien = []
@@ -301,6 +308,11 @@ Page {
     }
 
     function routeAnfragen(von, neuBerechnung) {
+        if (art === "oev") {
+            // a bus does not leave the route on purpose: no recalculation
+            if (!neuBerechnung) oevAnfragen(von, "")
+            return
+        }
         routeLaedt = true
         var w = { art: art, punkte: [[von.lat, von.lon], [ziel.lat, ziel.lon]],
                   server: fenster.einst.server || "auto", berge: fenster.einst.berge }
@@ -321,6 +333,59 @@ Page {
             }
         })
     }
+
+    function oevAnfragen(von, cursor) {
+        routeLaedt = true
+        routeFehler = ""
+        var w = { von: [von.lat, von.lon], nach: [ziel.lat, ziel.lon],
+                  von_name: start ? start.name : "Mein Standort", nach_name: ziel.name,
+                  zeit: cursor ? 0 : Math.round(oevZeit), ankunft: oevAnkunft, cursor: cursor || "",
+                  quelle: fenster.einst.oev_quelle || "auto",
+                  versatz: -new Date().getTimezoneOffset() * 60 }
+        fenster.frage("oev", w, function (ok, r) {
+            routeLaedt = false
+            if (!ok) {
+                routeFehler = r
+                return
+            }
+            seite.oevVon = von
+            oev = r
+            // the first one that has not left yet
+            var jetzt = new Date().getTime() / 1000, erste = 0
+            for (var i = 0; i < r.verbindungen.length; ++i)
+                if (r.verbindungen[i].abfahrt >= jetzt - 60) { erste = i; break }
+            oevWaehlen(erste, !cursor)
+        })
+    }
+    property variant oevVon: null
+
+    function oevWaehlen(i, einpassen) {
+        if (!oev || i < 0 || i >= oev.verbindungen.length) return
+        oevWahl = i
+        route = oev.verbindungen[i]
+        var l = [], b = route.beine
+        // walking thin and grey under the rides
+        for (var k = 0; k < b.length; ++k)
+            if (b[k].art === "fuss") l.push({ farbe: "#8a8a8a", breite: 5, punkte: b[k].karte })
+        for (k = 0; k < b.length; ++k)
+            if (b[k].art !== "fuss") l.push({ farbe: K.oevFarbe(b[k]), breite: 8, punkte: b[k].karte })
+        karte.linien = l
+        if (einpassen)
+            karte.einpassen(K.rahmenUm(route.karte), 60, suchleiste.height + 12, seite.height * 0.55)
+    }
+
+    function oevBlaettern(cursor) {
+        if (cursor && oevVon) oevAnfragen(oevVon, cursor)
+    }
+
+    function oevZeitSetzen(zeit, ankunft) {
+        oevZeit = zeit
+        oevAnkunft = ankunft
+        if (modus === "route") planen()
+    }
+
+    // the saved kind arrives after the row was built: follow it
+    onArtChanged: artReihe.checkedButton = art === "rad" ? kRad : (art === "auto" ? kAuto : (art === "oev" ? kOev : kFuss))
 
     function artSetzen(a) {
         if (a === art) return
@@ -655,6 +720,11 @@ Page {
                         }
                     }
                     Button {
+                        visible: !!seite.ort && (seite.ort.art === "Haltestelle" || seite.ort.art === "Bahnhof")
+                        text: "Abfahrten"; width: 210
+                        onClicked: pageStack.push(Qt.resolvedUrl("AbfahrtenSeite.qml"), { ort: seite.ort })
+                    }
+                    Button {
                         // cities and districts come with their outline from the search
                         visible: !!seite.ort && !!seite.ort.rahmen
                         text: "Offline laden (Karte und Orte)"; width: 440
@@ -671,10 +741,12 @@ Page {
                     width: parent.width
                     spacing: 8
                     ButtonRow {
+                        id: artReihe
                         width: parent.width
-                        checkedButton: seite.art === "rad" ? kRad : (seite.art === "auto" ? kAuto : kFuss)
-                        Button { id: kFuss; text: "Zu Fuß"; onClicked: seite.artSetzen("fuss") }
+                        checkedButton: seite.art === "rad" ? kRad : (seite.art === "auto" ? kAuto : (seite.art === "oev" ? kOev : kFuss))
+                        Button { id: kFuss; text: "Fuß"; onClicked: seite.artSetzen("fuss") }
                         Button { id: kRad; text: "Rad"; onClicked: seite.artSetzen("rad") }
+                        Button { id: kOev; text: "Öffis"; onClicked: seite.artSetzen("oev") }
                         Button { id: kAuto; text: "Auto"; onClicked: seite.artSetzen("auto") }
                     }
                     WahlZeile {
@@ -702,15 +774,45 @@ Page {
                         width: parent.width; wrapMode: Text.WordWrap
                         text: seite.routeFehler; font.pixelSize: 20; color: "#c5221f"
                     }
+                    // ---- public transport: time, connections, paging
+                    Row {
+                        visible: seite.art === "oev"
+                        spacing: 10
+                        Button {
+                            width: 200
+                            text: seite.oevZeit > 0 ? (seite.oevAnkunft ? "An " : "Ab ") + K.zeitpunkt(seite.oevZeit) : "Ab jetzt"
+                            onClicked: zeitMenue.open()
+                        }
+                        Button { text: "Früher"; width: 120; enabled: !!seite.oev && !!seite.oev.frueher && !seite.routeLaedt
+                                 onClicked: seite.oevBlaettern(seite.oev.frueher) }
+                        Button { text: "Später"; width: 120; enabled: !!seite.oev && !!seite.oev.spaeter && !seite.routeLaedt
+                                 onClicked: seite.oevBlaettern(seite.oev.spaeter) }
+                    }
+                    Repeater {
+                        model: seite.art === "oev" && seite.oev ? seite.oev.verbindungen : []
+                        Verbindung {
+                            width: inhalt.width
+                            v: modelData
+                            gewaehlt: index === seite.oevWahl
+                            onGeklickt: seite.oevWaehlen(index, true)
+                        }
+                    }
                     Text {
-                        visible: !!seite.route
+                        visible: seite.art === "oev" && !!seite.oev
+                        width: parent.width; wrapMode: Text.WordWrap
+                        text: !seite.oev ? "" : (seite.oev.quelle === "transitous" ? "Transitous · Verspätungen, wo der Betreiber sie meldet"
+                                                 : "Offline-Fahrplan: " + seite.oev.hinweis)
+                        font.pixelSize: 16; color: "#888"
+                    }
+                    Text {
+                        visible: !!seite.route && seite.art !== "oev"
                         text: seite.route ? K.entfernung(seite.route.laenge) + " · " + K.dauer(seite.route.dauer)
                                             + " · an " + K.uhr(seite.route.dauer) : ""
                         width: parent.width; elide: Text.ElideRight
                         font.pixelSize: 26; font.bold: true; color: "#222"
                     }
                     Text {
-                        visible: !!seite.route
+                        visible: !!seite.route && seite.art !== "oev"
                         text: seite.route ? (seite.route.auf !== null && seite.route.auf !== undefined ? "↑ " + seite.route.auf + " m   ↓ " + seite.route.ab + " m   · " : "")
                                             + ({ brouter: "BRouter", valhalla: "Valhalla", osrm: "OSRM" })[seite.route.server] : ""
                         font.pixelSize: 20; color: "#555"
@@ -724,8 +826,8 @@ Page {
                         spacing: 10
                         Button { text: "Los"; width: 120; enabled: !!seite.route; onClicked: seite.navigationStart() }
                         Button {
-                            text: "Schritte"; width: 140; enabled: !!seite.route
-                            onClicked: pageStack.push(Qt.resolvedUrl("SchritteSeite.qml"), { route: seite.route })
+                            text: seite.art === "oev" ? "Details" : "Schritte"; width: 140; enabled: !!seite.route
+                            onClicked: pageStack.push(Qt.resolvedUrl(seite.art === "oev" ? "OevSeite.qml" : "SchritteSeite.qml"), { route: seite.route })
                         }
                         Button { text: "⇅"; width: 70; enabled: !!seite.ziel; onClicked: seite.umkehren() }
                         Button { text: "✕"; width: 70; onClicked: seite.schliessen() }
@@ -831,6 +933,23 @@ Page {
             MenuItem { text: "Ziel suchen …"; onClicked: seite.sucheOeffnen("nach") }
             MenuItem { text: "Ziel auf der Karte wählen"; onClicked: seite.punktWaehlen("ziel") }
         }
+    }
+
+    // when to travel: now, or leave / arrive at a time (today, or tomorrow
+    // when that time has passed already)
+    ContextMenu {
+        id: zeitMenue
+        MenuLayout {
+            MenuItem { text: "Jetzt"; onClicked: seite.oevZeitSetzen(0, false) }
+            MenuItem { text: "Abfahrt um …"; onClicked: seite.uhrZeigen(false) }
+            MenuItem { text: "Ankunft um …"; onClicked: seite.uhrZeigen(true) }
+        }
+    }
+    // the time picker comes from com.nokia.extras: loaded only when needed
+    Loader { id: uhrLader }
+    function uhrZeigen(ankunft) {
+        if (!uhrLader.item) uhrLader.source = "ZeitDialog.qml"
+        uhrLader.item.zeigen(ankunft)
     }
 
     QueryDialog {
