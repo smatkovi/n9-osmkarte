@@ -12,6 +12,7 @@
 mod ablage;
 mod api;
 mod details;
+mod fahrplan;
 mod kacheln;
 mod netz;
 mod brouter;

@@ -33,6 +33,14 @@ account, no own server.
   "Abfahrten" in the panel of a stop or station shows its next departures.
   From [Transitous](https://transitous.org), the community's free routing
   over the open timetables of most countries (no account, no own server).
+* **Public transport without network**: an offline area can store its
+  timetable ("Fahrplan" on the "Offline-Gebiete" page: the feeds serving
+  the area, found through Transitous, with their size; Sweden needs a free
+  Trafiklab key). The phone downloads the GTFS feed once, keeps only what
+  runs in the area for the next 8 weeks and searches connections and
+  departures itself – Vienna (VOR + ÖBB, 132 MB download) becomes 21 MB,
+  a search takes half a second on a PC. Used automatically without network
+  or always ("Nur Fahrplan am Telefon" in the settings).
 * **Navigation**: next turn with arrow and distance, remaining distance and
   time, a short vibration before turns, new route when you leave it, screen
   stays on.
@@ -95,12 +103,31 @@ account, no own server.
   network), BRouter's voice hint logic (turn hints here come from the
   angle at junctions), roundabout exits.
 
+## Timetables on the phone in detail
+
+* `dienst/src/fahrplan.rs`: the GTFS zip is read as a stream (stops of the
+  area plus 2 km, their trips, calendar and calendar_dates for 60 days).
+  Equal trips on different days are merged (a day bitmask per trip),
+  times are stored in 10 s steps as u16, stops as u16: Vienna has 100 000
+  trips, 1.7 million connections, 21 MB.
+* The search is the Connection Scan Algorithm (all connections of the day
+  sorted by departure, scanned once from the wanted time; yesterday's trips
+  after midnight and tomorrow's included), walking up to 1.2 km to the
+  first and from the last stop, changes with 2 minutes and walks of up to
+  350 m between stops. Five connections by searching again after each
+  one's first departure; "arrive by" searches forward from three hours
+  before. Walks are drawn along the streets when the area has street data.
+  It finds the earliest arrival: on awkward cross-town trips it may take a
+  change more than an online planner would.
+* GTFS times are the operator's local time; European zones are converted
+  with EU summer time rules, others with the phone's offset.
+
 ## Servers (all public, choose in the settings)
 
 | What | Default | Alternatives |
 |---|---|---|
 | Routes | **Automatic** (on the phone without network, in offline areas): BRouter (brouter.de; profiles hiking-mountain on foot, trekking by bike – exact elevation), Valhalla when BRouter does not answer; by car Valhalla | BRouter, Valhalla (FOSSGIS, `use_hills`, German instructions), OSRM (FOSSGIS, fast, no elevation) |
-| Public transport | Transitous (api.transitous.org, MOTIS) | – |
+| Public transport | Transitous (api.transitous.org, MOTIS) | the stored timetable (GTFS copies from api.transitous.org/gtfs, Trafiklab for Sweden) |
 | Search | Photon (komoot) | Nominatim |
 | Places | Overpass, **all servers in turn** (overpass-api.de, kumi.systems, private.coffee, mail.ru) | one fixed server |
 | Tiles | tile.openstreetmap.org | tile.opentopomap.org |

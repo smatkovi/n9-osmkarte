@@ -45,6 +45,17 @@ Page {
                       + "Ohne Netz rechnet die App in Offline-Gebieten selbst – mit BRouters Daten und Profilen. "
                       + "„Auf dem Telefon“ rechnet immer selbst (nur zu Fuß und Rad, nur in Offline-Gebieten)."
             }
+            Text { text: "Öffis"; font.pixelSize: 22; color: "#333" }
+            ButtonRow {
+                width: parent.width
+                checkedButton: seite.e("oev_quelle") === "offline" ? oOffline : oAuto
+                Button { id: oAuto; text: "Automatisch"; onClicked: fenster.einstSetzen("oev_quelle", "auto") }
+                Button { id: oOffline; text: "Nur Fahrplan am Telefon"; onClicked: fenster.einstSetzen("oev_quelle", "offline") }
+            }
+            Hinweis {
+                text: "Automatisch: Transitous (mit Verspätungen); ohne Netz der gespeicherte Fahrplan des Offline-Gebiets "
+                      + "(Offline-Gebiete → Fahrplan)."
+            }
             Text { text: "Steigungen meiden (Valhalla)"; font.pixelSize: 22; color: "#333" }
             Slider {
                 width: parent.width

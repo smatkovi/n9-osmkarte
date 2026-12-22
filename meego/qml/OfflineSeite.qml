@@ -204,7 +204,16 @@ Page {
                               + " · " + modelData.kacheln + " Kacheln · " + modelData.orte + " Orte · " + seite.mb(modelData.bytes)
                               + (modelData.ebene === "topo" ? " · OpenTopoMap" : "")
                     }
-                    Row {
+                    Text {
+                        visible: !!modelData.fahrplan
+                        width: parent.width; wrapMode: Text.WordWrap
+                        font.pixelSize: 18; color: "#555"
+                        text: modelData.fahrplan ? "Fahrplan: " + modelData.fahrplan.halte + " Haltestellen, gültig bis "
+                                                   + Qt.formatDate(new Date(modelData.fahrplan.bis * 1000), "d.M.yyyy")
+                                                   + " · " + seite.mb(modelData.fahrplan.bytes) : ""
+                    }
+                    Flow {
+                        width: parent.width
                         spacing: 10
                         Button {
                             text: "Zeigen"; width: 130
@@ -216,6 +225,11 @@ Page {
                             onClicked: seite.laden({ id: modelData.id, name: modelData.name, s: modelData.s, w: modelData.w,
                                                      n: modelData.n, o: modelData.o, ebene: modelData.ebene,
                                                      server: fenster.einst.overpass || "auto" })
+                        }
+                        Button {
+                            text: "Fahrplan"; width: 150
+                            enabled: seite.stand.laeuft !== true
+                            onClicked: pageStack.push(Qt.resolvedUrl("FahrplanSeite.qml"), { gebiet: modelData })
                         }
                         Button {
                             text: "Löschen"; width: 130
@@ -234,7 +248,7 @@ Page {
         id: loeschenDialog
         property variant gebiet: null
         titleText: "Gebiet löschen?"
-        message: gebiet ? "„" + gebiet.name + "“ mit Karte, Orten und Wegen (" + seite.mb(gebiet.bytes) + ") wird vom Telefon gelöscht." : ""
+        message: gebiet ? "„" + gebiet.name + "“ mit Karte, Orten, Wegen und Fahrplan (" + seite.mb(gebiet.bytes) + ") wird vom Telefon gelöscht." : ""
         acceptButtonText: "Löschen"
         rejectButtonText: "Behalten"
         onAccepted: fenster.frage("offline_loeschen", { id: gebiet.id }, function (ok, r) {

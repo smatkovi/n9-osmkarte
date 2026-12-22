@@ -208,3 +208,27 @@ pub fn uhrzeit_ort(utc: i64) -> String {
     let sek = (utc + ort_versatz(utc)).rem_euclid(86400);
     format!("{:02}:{:02}", sek / 3600, sek / 60 % 60)
 }
+
+pub fn wochentag_von(t: i64) -> i64 {
+    wochentag(t)
+}
+
+/// UTC offset of a European time zone (EU summer time rules), for the
+/// timetables of an offline area; None outside Europe (then the phone's).
+pub fn zone_versatz(zone: &str, utc: i64) -> Option<i64> {
+    let ort = zone.strip_prefix("Europe/").or_else(|| zone.strip_prefix("Atlantic/"))
+        .or_else(|| if zone == "Arctic/Longyearbyen" { Some("Oslo") } else { None })?;
+    let basis = match ort {
+        "London" | "Lisbon" | "Dublin" | "Canary" | "Faroe" | "Faeroe" | "Madeira" | "Guernsey" | "Jersey" | "Isle_of_Man" => 0,
+        "Helsinki" | "Kiev" | "Kyiv" | "Riga" | "Tallinn" | "Vilnius" | "Sofia" | "Bucharest" | "Athens" | "Chisinau" | "Mariehamn" => 7200,
+        "Moscow" | "Istanbul" | "Minsk" | "Simferopol" => return Some(10800),
+        "Kaliningrad" => return Some(7200),
+        "Samara" => return Some(14400),
+        _ if zone.starts_with("Atlantic/") => return None,
+        _ => 3600,
+    };
+    let (jahr, _, _) = datum_aus_tagen(utc.div_euclid(86400));
+    let beginn = letzter_sonntag(jahr, 3) * 86400 + 3600;
+    let ende = letzter_sonntag(jahr, 10) * 86400 + 3600;
+    Some(basis + if utc >= beginn && utc < ende { 3600 } else { 0 })
+}

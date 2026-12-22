@@ -181,12 +181,17 @@ pub fn abdeckt(ordner: &Path, lat: f64, lon: f64) -> bool {
     Graph::datei(ordner, daten::zelle_von(daten::ilon(lon), daten::ilat(lat))).exists()
 }
 
-pub fn route(ordner: &Path, art: &str, punkte: &[(f64, f64)]) -> Result<suche::Ergebnis, String> {
+/// A router over the stored cells, to ask several times.
+pub fn router(ordner: &Path, art: &str) -> Result<suche::Router, String> {
     let (datei, vorgabe) = profil_datei(art).ok_or("Mit dem Auto geht es offline noch nicht")?;
     let lookups = lesen_oder(ordner, "lookups.dat", LOOKUPS);
     let brf = lesen_oder(ordner, datei, vorgabe);
     let profil = profil::Profil::neu(&lookups, &brf)?;
-    let mut router = suche::Router::neu(Graph::neu(vec![ordner.to_path_buf()]), profil);
+    Ok(suche::Router::neu(Graph::neu(vec![ordner.to_path_buf()]), profil))
+}
+
+pub fn route(ordner: &Path, art: &str, punkte: &[(f64, f64)]) -> Result<suche::Ergebnis, String> {
+    let mut router = router(ordner, art)?;
     let mut gesamt: Option<suche::Ergebnis> = None;
     for paar in punkte.windows(2) {
         let e = router.suchen(paar[0], paar[1], 1_500_000)?;

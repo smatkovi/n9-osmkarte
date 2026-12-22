@@ -152,6 +152,20 @@ impl Offline {
     pub fn wege(&self) -> PathBuf {
         self.wurzel.join("wege")
     }
+    pub fn fahrplan(&self, id: &str) -> PathBuf {
+        self.wurzel.join("fahrplan").join(format!("{}.bin", id))
+    }
+    /// the timetable of an area holding both points, if one is stored
+    pub fn fahrplan_fuer(&self, a: (f64, f64), b: (f64, f64)) -> Option<PathBuf> {
+        self.gebiete().into_iter().filter_map(|g| {
+            let r = rahmen_von(&g)?;
+            let id = g["id"].as_str()?.to_string();
+            let p = self.fahrplan(&id);
+            let rand = 0.02;
+            let drin = |q: (f64, f64)| q.0 >= r.s - rand && q.0 <= r.n + rand && q.1 >= r.w - rand && q.1 <= r.o + rand;
+            if drin(a) && drin(b) && p.exists() { Some(p) } else { None }
+        }).next()
+    }
     fn index(&self, id: &str) -> PathBuf {
         self.wurzel.join("index").join(format!("{}.json", id))
     }
@@ -537,6 +551,7 @@ pub fn loeschen(off: &Offline, w: &Value) -> Result<Value, String> {
         }
     }
     let _ = std::fs::remove_file(off.index(&id));
+    let _ = std::fs::remove_file(off.fahrplan(&id));
     off.gebiete_schreiben(&andere);
     protokoll(&format!("offline: {} gelöscht", id));
     Ok(json!({}))
@@ -652,4 +667,58 @@ mod tests {
         assert_eq!(t[0]["zusatz"], "offline · Wien");
         let _ = std::fs::remove_dir_all(&d);
     }
+}
+
+// ------------------------------------------------------------ timetables
+
+fn gebiet(off: &Offline, w: &Value) -> Result<(String, Value, crate::fahrplan::Rahmen), String> {
+    let id = w.get("id").and_then(|x| x.as_str()).ok_or("id fehlt")?.to_string();
+    let g = off.gebiete().into_iter().find(|g| g["id"] == json!(id)).ok_or("Gebiet nicht gefunden")?;
+    let r = rahmen_von(&g).ok_or("Gebiet ohne Rahmen")?;
+    Ok((id, g, crate::fahrplan::Rahmen { s: r.s, w: r.w, n: r.n, o: r.o }))
+}
+
+pub fn fahrplan_quellen(off: &Offline, netz: &Netz, w: &Value) -> Result<Value, String> {
+    let (_, _, r) = gebiet(off, w)?;
+    crate::fahrplan::quellen(netz, &r)
+}
+
+/// Downloads the chosen feeds in the background (offline_stand shows it).
+pub fn fahrplan_laden(off: &Arc<Offline>, netz: &Arc<Netz>, w: &Value) -> Result<Value, String> {
+    let (id, g, r) = gebiet(off, w)?;
+    let quellen = w.get("quellen").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    if quellen.is_empty() {
+        return Err("Keine Fahrplanquelle gewählt".into());
+    }
+    let schluessel = w.get("schluessel").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let name = g["name"].as_str().unwrap_or("Gebiet").to_string();
+    {
+        let mut s = off.stand.lock().unwrap_or_else(|e| e.into_inner());
+        if s.laeuft {
+            return Err(format!("Es wird schon „{}“ geladen", s.name));
+        }
+        *s = Stand { laeuft: true, id: id.clone(), name: name.clone(), schritt: "Fahrplan".into(), ..Stand::default() };
+    }
+    off.abbrechen.store(false, Ordering::SeqCst);
+    let (off, netz) = (off.clone(), netz.clone());
+    std::thread::spawn(move || {
+        let cache = off.wurzel.join("fahrplan").join("tmp");
+        let ergebnis = crate::fahrplan::laden(&netz, &cache, &off.fahrplan(&id), &r, &quellen, &schluessel, &off.abbrechen,
+            |text, f, g| off.stand_setzen(|s| { s.fehler.clear(); s.schritt = "Fahrplan".into(); s.name = format!("{} – {}", name, text); s.fertig = f; s.gesamt = g; }));
+        let _ = std::fs::remove_dir_all(&cache);
+        match ergebnis {
+            Ok(info) => {
+                let mut g = off.gebiete().into_iter().find(|x| x["id"] == json!(id)).unwrap_or(g);
+                let fehler = info["fehler"].as_str().unwrap_or("").to_string();
+                g["fahrplan"] = info;
+                off.gebiet_setzen(g);
+                off.stand_setzen(|s| { s.laeuft = false; s.name = name.clone(); s.schritt = "fertig".into(); s.fehler = fehler; });
+            }
+            Err(e) => {
+                protokoll(&format!("fahrplan: {}", e));
+                off.stand_setzen(|s| { s.laeuft = false; s.name = name.clone(); s.schritt = "abgebrochen".into(); s.fehler = e; });
+            }
+        }
+    });
+    Ok(json!({ "id": w["id"] }))
 }

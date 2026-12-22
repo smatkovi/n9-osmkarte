@@ -168,8 +168,16 @@ impl Router {
             return Err("Hier sind keine Wegedaten gespeichert".into());
         }
         let mut best: Option<(f64, Treffer)> = None;
-        let n = self.g.knoten.len();
-        for a in 0..n {
+        let mut kandidaten: Vec<u32> = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                if let Some(l) = self.g.in_zelle.get(&(zx + dx, zy + dy)) {
+                    kandidaten.extend(l.iter().copied());
+                }
+            }
+        }
+        for a in kandidaten {
+            let a = a as usize;
             let (alon, alat) = (self.g.knoten[a].ilon, self.g.knoten[a].ilat);
             // a quick look: nodes more than ~3 km away cannot matter
             if (alon - lon).abs() > 60_000 || (alat - lat).abs() > 30_000 {

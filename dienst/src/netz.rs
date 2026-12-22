@@ -150,6 +150,51 @@ impl Netz {
     }
 
     /// Wie holen_roh, mit Koepfen (Ticket-PDF mit Anmeldung).
+    /// A big file straight to disk (GTFS timetables: 100 MB and more);
+    /// fortschritt(bytes so far, total or 0). Stops when abbrechen is set.
+    pub fn datei_holen(&self, url: &str, ziel: &std::path::Path, abbrechen: &std::sync::atomic::AtomicBool,
+                       mut fortschritt: impl FnMut(u64, u64)) -> Result<u64, String> {
+        let antwort = match self.agent.get(url).timeout(Duration::from_secs(3600)).call() {
+            Ok(a) => a,
+            Err(ureq::Error::Status(c, _)) => return Err(format!("Server antwortet mit {}", c)),
+            Err(ureq::Error::Transport(t)) => {
+                self.ausgefallen(kein_netz(&t));
+                return Err(transportfehler(&t));
+            }
+        };
+        self.ausgefallen(false);
+        let gesamt: u64 = antwort.header("Content-Length").and_then(|x| x.parse().ok()).unwrap_or(0);
+        let tmp = ziel.with_extension("teil");
+        let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        let mut r = antwort.into_reader();
+        let mut puffer = vec![0u8; 64 * 1024];
+        let mut n = 0u64;
+        let mut gemeldet = 0u64;
+        loop {
+            if abbrechen.load(std::sync::atomic::Ordering::SeqCst) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err("Abgebrochen".into());
+            }
+            let k = r.read(&mut puffer).map_err(|e| format!("Download abgebrochen: {}", e))?;
+            if k == 0 {
+                break;
+            }
+            std::io::Write::write_all(&mut f, &puffer[..k]).map_err(|e| format!("Speichern: {}", e))?;
+            n += k as u64;
+            if n - gemeldet > 256 * 1024 {
+                gemeldet = n;
+                fortschritt(n, gesamt);
+            }
+        }
+        drop(f);
+        if gesamt > 0 && n != gesamt {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("Download unvollständig ({} von {} Bytes)", n, gesamt));
+        }
+        std::fs::rename(&tmp, ziel).map_err(|e| e.to_string())?;
+        Ok(n)
+    }
+
     pub fn holen_roh_mit(&self, url: &str, kopf: &[(String, String)]) -> Result<(u16, Vec<u8>), String> {
         let mut anfrage = self.agent.get(url);
         for (k, v) in kopf {

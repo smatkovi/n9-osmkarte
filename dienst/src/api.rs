@@ -7,6 +7,7 @@
 //!   route   {art, punkte, berge} route with steps, see route.rs
 //!   oev     {von, nach, zeit?, ankunft?, cursor?} public transport, see oev.rs
 //!   abfahrten {lat, lon, zeit?} departures at the nearest stop
+//!   fahrplan_quellen / fahrplan_laden  timetables of an offline area, see fahrplan.rs
 //!   details {osm, wochentag, minute} opening hours etc., see details.rs
 //!   poi     {s, w, n, o, wochentag, minute, server} places on the map, see poi.rs
 //!   orte_lesen / orte_schreiben  favourites and recent places (JSON list)
@@ -17,7 +18,7 @@
 
 use crate::ablage::Ablage;
 use crate::netz::Netz;
-use crate::{details, kacheln, oev, offline, poi, route, suche, zeit};
+use crate::{details, fahrplan, kacheln, oev, offline, poi, route, suche, zeit};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -60,8 +61,37 @@ pub fn bearbeiten(k: &Kontext, befehl: &str, w: &Value) -> Result<Value, String>
         }
         "umkehr" => suche::umkehren(&k.netz, w),
         "route" => route::planen(&k.netz, w, &k.offline.wege()),
-        "oev" => oev::transitous(&k.netz, w),
-        "abfahrten" => oev::abfahrten(&k.netz, w),
+        "oev" => {
+            let zahl = |n: &str, i: usize| w.get(n).and_then(|x| x.get(i)).and_then(|x| x.as_f64()).unwrap_or(0.0);
+            let plan = k.offline.fahrplan_fuer((zahl("von", 0), zahl("von", 1)), (zahl("nach", 0), zahl("nach", 1)));
+            let quelle = w.get("quelle").and_then(|x| x.as_str()).unwrap_or("auto");
+            match (&plan, quelle) {
+                (Some(p), "offline") => fahrplan::suchen(p, &k.offline.wege(), w),
+                (None, "offline") => Err("Für diese Strecke ist kein Fahrplan gespeichert (Offline-Gebiete → Fahrplan)".into()),
+                (Some(p), _) if k.netz.eben_offline() => fahrplan::suchen(p, &k.offline.wege(), w),
+                _ => match oev::transitous(&k.netz, w) {
+                    // no network or Transitous fails: the stored timetable
+                    Err(e) if plan.is_some() && !e.starts_with("Keine Verbindung") => {
+                        crate::protokoll(&format!("oev: online nicht ({}), suche offline", e));
+                        fahrplan::suchen(plan.as_ref().unwrap(), &k.offline.wege(), w)
+                    }
+                    x => x,
+                },
+            }
+        }
+        "abfahrten" => {
+            let (lat, lon) = (w.get("lat").and_then(|x| x.as_f64()).unwrap_or(0.0), w.get("lon").and_then(|x| x.as_f64()).unwrap_or(0.0));
+            let plan = k.offline.fahrplan_fuer((lat, lon), (lat, lon));
+            match &plan {
+                Some(p) if k.netz.eben_offline() => fahrplan::abfahrten(p, w),
+                _ => match oev::abfahrten(&k.netz, w) {
+                    Err(_) if plan.is_some() => fahrplan::abfahrten(plan.as_ref().unwrap(), w),
+                    x => x,
+                },
+            }
+        }
+        "fahrplan_quellen" => offline::fahrplan_quellen(&k.offline, &k.netz, w),
+        "fahrplan_laden" => offline::fahrplan_laden(&k.offline, &k.netz, w),
         "details" => {
             let osm = w.get("osm").and_then(|x| x.as_str()).unwrap_or("");
             let mut bekannt = k.orte.tags.lock().unwrap_or_else(|e| e.into_inner()).get(osm).cloned();

@@ -233,12 +233,14 @@ pub struct Graph {
     pub knoten: Vec<Knoten>,
     pub index: HashMap<u64, u32>,
     zellen: HashMap<(i32, i32), bool>,
+    /// the nodes of each cell read (for finding the nearest way)
+    pub in_zelle: HashMap<(i32, i32), Vec<u32>>,
     pub gelesen: usize,
 }
 
 impl Graph {
     pub fn neu(ordner: Vec<PathBuf>) -> Graph {
-        Graph { ordner, knoten: Vec::new(), index: HashMap::new(), zellen: HashMap::new(), gelesen: 0 }
+        Graph { ordner, knoten: Vec::new(), index: HashMap::new(), zellen: HashMap::new(), in_zelle: HashMap::new(), gelesen: 0 }
     }
 
     pub fn datei(ordner: &Path, z: (i32, i32)) -> PathBuf {
@@ -294,6 +296,7 @@ impl Graph {
                             }
                             None => {
                                 self.index.insert(kid, self.knoten.len() as u32);
+                                self.in_zelle.entry(z).or_default().push(self.knoten.len() as u32);
                                 self.knoten.push(k);
                             }
                         }
