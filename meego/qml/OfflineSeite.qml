@@ -6,6 +6,9 @@ import com.nokia.meego 1.0
 // the download, continue, update or delete areas. Kept until deleted here.
 Page {
     id: seite
+    function einheit(schritt) {
+        return schritt === "Orte" ? " Abschnitten" : (schritt === "Wege" ? " Wegezellen" : (schritt === "Fahrplan" ? "" : " Kacheln"))
+    }
     orientationLock: PageOrientation.Automatic
     property variant vorschlag: null    // {name, s, w, n, o}: the area to load
     property variant schaetzung: null   // {kacheln, zmax, mb}
@@ -88,7 +91,7 @@ Page {
                     width: parent.width; wrapMode: Text.WordWrap
                     font.pixelSize: 22; font.bold: true; color: "#222"
                     text: (seite.stand.laeuft ? "Lädt „" : "„") + (seite.stand.name || "") + "“"
-                          + (seite.stand.laeuft ? (seite.stand.schritt === "Orte" ? " – Lokale und Geschäfte" : " – Karte") : "")
+                          + (seite.stand.laeuft ? ({ Orte: " – Lokale und Geschäfte", Wege: " – Wege für Routen", Fahrplan: " – Fahrplan" })[seite.stand.schritt] || " – Karte" : "")
                 }
                 ProgressBar {
                     width: parent.width
@@ -101,7 +104,7 @@ Page {
                     visible: seite.stand.laeuft === true
                     font.pixelSize: 18; color: "#555"
                     text: (seite.stand.fertig || 0) + " von " + (seite.stand.gesamt || 0)
-                          + (seite.stand.schritt === "Orte" ? " Abschnitten" : " Kacheln")
+                          + seite.einheit(seite.stand.schritt)
                 }
                 Text {
                     visible: (seite.stand.fehler || "") !== ""
@@ -167,7 +170,8 @@ Page {
             Hinweis {
                 text: "Gespeichert werden die Karte bis Zoomstufe 16 (näher wird sie vergrößert; mehr erlaubt "
                       + "OpenStreetMap nicht), Lokale und Geschäfte mit Öffnungszeiten und ihre Namen für die Suche "
-                      + "ohne Netz. Routen brauchen weiter Netz. Beim Laden darf die App im Hintergrund sein, "
+                      + "ohne Netz, dazu die Wege (BRouter-Daten, etwa 3 km über den Rand hinaus): Routen zu Fuß und mit "
+                      + "dem Rad rechnet die App dann ohne Netz selbst, mit Höhenmetern. Beim Laden darf die App im Hintergrund sein, "
                       + "aber nicht geschlossen werden; ein abgebrochenes Gebiet lässt sich fortsetzen. "
                       + "Die Gebiete bleiben, bis du sie hier löschst – auch „Leeren“ in den Einstellungen lässt sie stehen."
             }
@@ -230,7 +234,7 @@ Page {
         id: loeschenDialog
         property variant gebiet: null
         titleText: "Gebiet löschen?"
-        message: gebiet ? "„" + gebiet.name + "“ mit Karte und Orten (" + seite.mb(gebiet.bytes) + ") wird vom Telefon gelöscht." : ""
+        message: gebiet ? "„" + gebiet.name + "“ mit Karte, Orten und Wegen (" + seite.mb(gebiet.bytes) + ") wird vom Telefon gelöscht." : ""
         acceptButtonText: "Löschen"
         rejectButtonText: "Behalten"
         onAccepted: fenster.frage("offline_loeschen", { id: gebiet.id }, function (ok, r) {

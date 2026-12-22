@@ -1,6 +1,6 @@
 [package]
 name = "osm-dienst"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 
 # The network side of OSM Karte for the N9: reads requests from stdin,
@@ -18,7 +18,7 @@ serde_json = "1"
 
 [profile.release]
 strip = true
-opt-level = "z"
+opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"

@@ -814,7 +814,7 @@ Page {
                     Text {
                         visible: !!seite.route && seite.art !== "oev"
                         text: seite.route ? (seite.route.auf !== null && seite.route.auf !== undefined ? "↑ " + seite.route.auf + " m   ↓ " + seite.route.ab + " m   · " : "")
-                                            + ({ brouter: "BRouter", valhalla: "Valhalla", osrm: "OSRM" })[seite.route.server] : ""
+                                            + ({ brouter: "BRouter", valhalla: "Valhalla", osrm: "OSRM", offline: "auf dem Telefon (BRouter-Profil)" })[seite.route.server] : ""
                         font.pixelSize: 20; color: "#555"
                     }
                     Profil {

@@ -16,6 +16,9 @@
 //!   orte/15-<x>-<y>.json         the places of a zoom-15 tile (Overpass JSON)
 //!   index/<id>.json              names of the area's places, for searching
 //!                                without network
+//!   wege/<x>_<y>.zelle           street data for routes on the phone
+//!                                (BRouter cells, see brouter/), the area
+//!                                plus WEGE_RAND around it
 //!
 //! The tile server and the places look there first (kacheln.rs, poi.rs) and
 //! renew what they find there in place when online.
@@ -46,6 +49,8 @@ const GRENZE: u64 = 6000;
 const BLOCK: u32 = 5;
 const KACHEL_FRISCH: Duration = Duration::from_secs(30 * 86400);
 const ORTE_FRISCH: Duration = Duration::from_secs(7 * 86400);
+/// routes may leave the city a little: street data reaches this far beyond
+const WEGE_RAND: f64 = 3000.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rahmen {
@@ -143,6 +148,9 @@ impl Offline {
     }
     pub fn orte(&self) -> PathBuf {
         self.wurzel.join("orte")
+    }
+    pub fn wege(&self) -> PathBuf {
+        self.wurzel.join("wege")
     }
     fn index(&self, id: &str) -> PathBuf {
         self.wurzel.join("index").join(format!("{}.json", id))
@@ -415,6 +423,23 @@ fn herunterladen(off: &Offline, netz: &Netz, r: &Rahmen, ebene: &str, zmax: u32,
     }
     poi::speichern(&off.index(id), &Value::Array(index).to_string());
     bytes += std::fs::metadata(off.index(id)).map(|m| m.len()).unwrap_or(0);
+
+    // street data for routes without network
+    off.stand_setzen(|st| { st.schritt = "Wege".into(); st.fertig = 0; st.gesamt = 0; });
+    let zellen = crate::brouter::zellen_fuer(r.s, r.w, r.n, r.o, WEGE_RAND);
+    match crate::brouter::laden(netz, &off.wege(), &zellen, &off.abbrechen,
+                                |f, g| off.stand_setzen(|st| { st.fertig = f; st.gesamt = g; })) {
+        Ok((_, f)) => fehlend += f,
+        Err(e) if e == "Abgebrochen" => return Err(e),
+        Err(e) => {
+            protokoll(&format!("offline: Wege: {}", e));
+            off.stand_setzen(|st| st.fehler = format!("Wegedaten: {}", e));
+            fehlend += 1;
+        }
+    }
+    for z in &zellen {
+        bytes += std::fs::metadata(crate::brouter::daten::Graph::datei(&off.wege(), *z)).map(|m| m.len()).unwrap_or(0);
+    }
     Ok((gesamt - kacheln_fehlend, orte, bytes, fehlend))
 }
 
@@ -501,6 +526,14 @@ pub fn loeschen(off: &Offline, w: &Value) -> Result<Value, String> {
             if !gedeckt(poi::KACHEL_Z, x, y, false) {
                 let _ = std::fs::remove_file(off.orte().join(poi::datei_name(x, y)));
             }
+        }
+    }
+    // street cells no other area needs
+    let behalten: std::collections::HashSet<(i32, i32)> = andere.iter().filter_map(rahmen_von)
+        .flat_map(|ra| crate::brouter::zellen_fuer(ra.s, ra.w, ra.n, ra.o, WEGE_RAND)).collect();
+    for z in crate::brouter::zellen_fuer(r.s, r.w, r.n, r.o, WEGE_RAND) {
+        if !behalten.contains(&z) {
+            let _ = std::fs::remove_file(crate::brouter::daten::Graph::datei(&off.wege(), z));
         }
     }
     let _ = std::fs::remove_file(off.index(&id));

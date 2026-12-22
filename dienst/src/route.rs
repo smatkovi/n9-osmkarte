@@ -77,11 +77,56 @@ pub(crate) fn luftlinie(a: (f64, f64), b: (f64, f64)) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
-pub fn planen(netz: &Netz, w: &Value) -> Result<Value, String> {
+pub fn planen(netz: &Netz, w: &Value, wege: &std::path::Path) -> Result<Value, String> {
     let punkte = punkte_lesen(w)?;
     let art = w.get("art").and_then(|x| x.as_str()).unwrap_or("fuss");
     let wahl = w.get("server").and_then(|x| x.as_str()).unwrap_or("auto");
     let berge = w.get("berge").and_then(|x| x.as_f64()).unwrap_or(0.5);
+    // street data of an offline area under start and destination?
+    let gedeckt = art != "auto" && punkte.iter().all(|p| crate::brouter::abdeckt(wege, p.0, p.1));
+    if wahl == "offline" || (gedeckt && netz.eben_offline()) {
+        return Ok(ausgeben(offline(wege, &punkte, art)?, "offline", art));
+    }
+    let online = online_planen(netz, &punkte, art, wahl, berge);
+    match online {
+        // no network or the servers fail: on the phone, where data is stored
+        Err(e) if gedeckt && !e.starts_with("Keine Route") => {
+            crate::protokoll(&format!("route: online nicht ({}), rechne offline", e));
+            Ok(ausgeben(offline(wege, &punkte, art)?, "offline", art))
+        }
+        x => x,
+    }
+}
+
+/// A route searched on the phone (brouter/), in the form of the others.
+fn offline(wege: &std::path::Path, punkte: &[(f64, f64)], art: &str) -> Result<Roh, String> {
+    let e = crate::brouter::route(wege, art, punkte)?;
+    let mut kum = vec![0.0];
+    for w in e.punkte.windows(2) {
+        let l = *kum.last().unwrap() + luftlinie(w[0], w[1]);
+        kum.push(l);
+    }
+    let gesamt = kum.last().cloned().unwrap_or(1.0).max(1.0);
+    let n = e.punkte.len();
+    let anfang = luftlinie_richtung(e.punkte[0], e.punkte[1.min(n - 1)]);
+    let gehen = if art == "rad" { "losfahren" } else { "losgehen" };
+    let mut marken: Vec<(usize, String, &'static str, Option<f64>)> =
+        vec![(0, format!("Richtung {} {}", himmelsrichtung(anfang), gehen), "start", Some(0.0))];
+    marken.extend(e.schritte.into_iter().filter(|s| s.0 > 0 && s.0 < n - 1));
+    marken.push((n - 1, "Ziel erreicht".into(), "ziel", None));
+    let mut schritte = Vec::new();
+    for (i, m) in marken.iter().enumerate() {
+        let bis = marken.get(i + 1).map(|x| kum[x.0]).unwrap_or(kum[m.0]);
+        let laenge = (bis - kum[m.0]).max(0.0);
+        schritte.push(Schritt { text: m.1.clone(), vorher: String::new(), art: m.2, pfeil: m.3, laenge,
+                                dauer: e.dauer * laenge / gesamt, idx: m.0 });
+    }
+    Ok(Roh { punkte: e.punkte, schritte, laenge: e.laenge.max(gesamt.min(e.laenge + 1.0)), dauer: e.dauer,
+             hoehen_je_punkt: true, hoehen: e.hoehen, auf: None })
+}
+
+fn online_planen(netz: &Netz, punkte: &[(f64, f64)], art: &str, wahl: &str, berge: f64) -> Result<Value, String> {
+    let punkte = punkte.to_vec();
     let (roh, server) = match wahl {
         "osrm" => (osrm(netz, &punkte, art)?, "osrm"),
         "valhalla" => (valhalla(netz, VALHALLA_FOSSGIS, &punkte, art, berge)?, "valhalla"),

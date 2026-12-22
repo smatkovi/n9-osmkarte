@@ -43,7 +43,13 @@ account, no own server.
   network the map, the places with "open now", their details and a search by
   name still work. Kept in `~/.local/share/osmkarte/offline` until deleted
   on the "Offline-Gebiete" page; emptying the cache leaves them alone.
-  Routes still need the network.
+* **Routes without network** on foot and by bike, computed on the phone:
+  an offline area also stores BRouter's street data (the area plus 3 km
+  around it; all of Vienna is 72 cells, 3 MB) and the app searches it with
+  a Rust port of BRouter's routing (see below) and BRouter's own profiles
+  (hiking-mountain, trekking) – with elevation, ascent and profile. Used
+  automatically when there is no network or the servers fail, or always
+  ("Auf dem Telefon" in the settings).
 
 ## Offline areas in detail
 
@@ -66,11 +72,34 @@ account, no own server.
   background), `offline_stand`, `offline_abbrechen`, `offline_loeschen`
   (tiles another area also covers stay); see `dienst/src/offline.rs`.
 
+## Routing on the phone in detail
+
+* Data: BRouter's rd5 segment files (5°×5°, built weekly on brouter.de)
+  are cut into cells of 1/32° (about 3.5 × 1.5 km at 50°N). Only the cells
+  an area needs are fetched, with HTTP range requests (one request per row
+  of cells), and kept as `wege/<x>_<y>.zelle` – the blob exactly as in the
+  rd5. `lookups.dat` and the profiles are stored beside them (fallback
+  compiled in, `dienst/brouter-profile/`).
+* `dienst/src/brouter/` ports from BRouter (MIT): the bit decoding of a
+  cell (DirectWeaver: nodes, elevation, tags, transfer points, turn
+  restrictions), the profile language (.brf, evaluated in f32 like
+  BRouter, cached per tag set and direction), and the costing of StdPath
+  (cost factor per metre, turn cost by angle, elevation buffers with
+  up/downhill cost, initial cost on class changes, node costs, turn
+  restrictions) and the link-based search with BRouter's dominance rule.
+* The search is an A* with the straight-line distance weighted 1.3:
+  across Vienna (15 km) it gives brouter.de's route (14 298 m against
+  14 299 m on foot, same time) while visiting 59 000 links instead of
+  726 000 with weight 1 – about 0.2 s on a PC; on the N9 seconds.
+  Not ported: the car profile's kinematic model (by car the app needs the
+  network), BRouter's voice hint logic (turn hints here come from the
+  angle at junctions), roundabout exits.
+
 ## Servers (all public, choose in the settings)
 
 | What | Default | Alternatives |
 |---|---|---|
-| Routes | **Automatic**: BRouter (brouter.de; profiles hiking-mountain on foot, trekking by bike – exact elevation), Valhalla when BRouter does not answer; by car Valhalla | BRouter, Valhalla (FOSSGIS, `use_hills`, German instructions), OSRM (FOSSGIS, fast, no elevation) |
+| Routes | **Automatic** (on the phone without network, in offline areas): BRouter (brouter.de; profiles hiking-mountain on foot, trekking by bike – exact elevation), Valhalla when BRouter does not answer; by car Valhalla | BRouter, Valhalla (FOSSGIS, `use_hills`, German instructions), OSRM (FOSSGIS, fast, no elevation) |
 | Public transport | Transitous (api.transitous.org, MOTIS) | – |
 | Search | Photon (komoot) | Nominatim |
 | Places | Overpass, **all servers in turn** (overpass-api.de, kumi.systems, private.coffee, mail.ru) | one fixed server |
@@ -130,4 +159,5 @@ licences).
 
 ## License
 
-GPL-3.0 (parts from wegfinder).
+GPL-3.0 (parts from wegfinder). `dienst/src/brouter/` is ported from
+BRouter (MIT licence, Copyright (c) 2019 BRouter contributors).

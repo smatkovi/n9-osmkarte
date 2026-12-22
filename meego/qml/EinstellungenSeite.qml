@@ -32,15 +32,18 @@ Page {
             Text { text: "Routenserver"; font.pixelSize: 22; color: "#333" }
             ButtonColumn {
                 width: parent.width
-                checkedButton: [sAuto, sBrouter, sValhalla, sOsrm][["auto", "brouter", "valhalla", "osrm"].indexOf(seite.e("server") || "auto")]
+                checkedButton: [sAuto, sBrouter, sValhalla, sOsrm, sOffline][["auto", "brouter", "valhalla", "osrm", "offline"].indexOf(seite.e("server") || "auto")]
                 Button { id: sAuto; text: "Automatisch"; onClicked: fenster.einstSetzen("server", "auto") }
                 Button { id: sBrouter; text: "BRouter (brouter.de)"; onClicked: fenster.einstSetzen("server", "brouter") }
                 Button { id: sValhalla; text: "Valhalla (FOSSGIS)"; onClicked: fenster.einstSetzen("server", "valhalla") }
                 Button { id: sOsrm; text: "OSRM (FOSSGIS)"; onClicked: fenster.einstSetzen("server", "osrm") }
+                Button { id: sOffline; text: "Auf dem Telefon (offline)"; onClicked: fenster.einstSetzen("server", "offline") }
             }
             Hinweis {
                 text: "Automatisch: zu Fuß und mit dem Rad BRouter (Wander- bzw. Trekkingprofil, genaue Höhenmeter), "
-                      + "wenn er nicht antwortet Valhalla; mit dem Auto Valhalla. OSRM ist am schnellsten, kennt aber keine Höhen."
+                      + "wenn er nicht antwortet Valhalla; mit dem Auto Valhalla. OSRM ist am schnellsten, kennt aber keine Höhen. "
+                      + "Ohne Netz rechnet die App in Offline-Gebieten selbst – mit BRouters Daten und Profilen. "
+                      + "„Auf dem Telefon“ rechnet immer selbst (nur zu Fuß und Rad, nur in Offline-Gebieten)."
             }
             Text { text: "Steigungen meiden (Valhalla)"; font.pixelSize: 22; color: "#333" }
             Slider {

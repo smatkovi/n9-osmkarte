@@ -59,7 +59,7 @@ pub fn bearbeiten(k: &Kontext, befehl: &str, w: &Value) -> Result<Value, String>
             }
         }
         "umkehr" => suche::umkehren(&k.netz, w),
-        "route" => route::planen(&k.netz, w),
+        "route" => route::planen(&k.netz, w, &k.offline.wege()),
         "oev" => oev::transitous(&k.netz, w),
         "abfahrten" => oev::abfahrten(&k.netz, w),
         "details" => {
@@ -106,6 +106,14 @@ pub fn bearbeiten(k: &Kontext, befehl: &str, w: &Value) -> Result<Value, String>
         }
         "offline_abbrechen" => Ok(offline::abbrechen(&k.offline)),
         "offline_loeschen" => offline::loeschen(&k.offline, w),
+        // only the street data of a rectangle (for testing; synchronous)
+        "wege_laden" => {
+            let z = |n: &str| w.get(n).and_then(|x| x.as_f64()).unwrap_or(0.0);
+            let zellen = crate::brouter::zellen_fuer(z("s"), z("w"), z("n"), z("o"), 0.0);
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let (bytes, fehlend) = crate::brouter::laden(&k.netz, &k.offline.wege(), &zellen, &stop, |_, _| {})?;
+            Ok(json!({ "zellen": zellen.len(), "bytes": bytes, "fehlend": fehlend }))
+        }
         _ => Err(format!("Unbekannter Befehl: {}", befehl)),
     }
 }
@@ -113,7 +121,7 @@ pub fn bearbeiten(k: &Kontext, befehl: &str, w: &Value) -> Result<Value, String>
 /// Settings with their defaults; stored values win.
 fn einstellungen(k: &Kontext) -> Value {
     let mut e = json!({
-        "server": "auto",            // auto | brouter | valhalla | osrm
+        "server": "auto",            // auto | brouter | valhalla | osrm | offline
         "suchdienst": "photon",      // photon | nominatim
         "berge": 0.5,                // 0 = hills do not matter, 1 = avoid them
         "ebene": "osm",              // osm | topo
