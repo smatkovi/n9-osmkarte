@@ -102,11 +102,16 @@ Page {
             }
             Row {
                 spacing: 16
-                Text { text: "Gespeichert: " + seite.speicher; font.pixelSize: 20; color: "#555"; anchors.verticalCenter: parent.verticalCenter }
+                Text { text: "Zwischenspeicher: " + seite.speicher; font.pixelSize: 20; color: "#555"; anchors.verticalCenter: parent.verticalCenter }
                 Button {
                     text: "Leeren"; width: 150
                     onClicked: fenster.frage("kacheln_leeren", {}, function () { seite.speicher = "0 MB" })
                 }
+            }
+            Hinweis { text: "Offline-Gebiete bleiben beim Leeren erhalten; sie werden nur unter „Offline-Gebiete“ gelöscht." }
+            Button {
+                text: "Offline-Gebiete …"; width: parent.width
+                onClicked: pageStack.push(Qt.resolvedUrl("OfflineSeite.qml"))
             }
 
             Ueberschrift { text: "GPS" }

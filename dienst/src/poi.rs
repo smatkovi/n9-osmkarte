@@ -20,7 +20,13 @@
 //!   go at the next full reload.
 //!
 //! The tags of the loaded places stay in memory, so the place panel shows
-//! opening hours without another request (see details.rs).
+//! opening hours without another request (see details.rs); a place not in
+//! memory is looked up in its stored tile (tags_lesen).
+//!
+//! Tiles of an offline area (offline.rs) live in `dauer`
+//! (~/.local/share/osmkarte/offline/orte) and win over the cache; they are
+//! checked and renewed there like the others. Without network the stored
+//! copy is used at once and no error is shown.
 
 use crate::details;
 use crate::netz::{Netz, Rumpf};
@@ -38,26 +44,87 @@ pub const SERVER: [&str; 4] = [
     "https://overpass.private.coffee/api/interpreter",
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ];
-const KACHEL_Z: u32 = 15;
+pub const KACHEL_Z: u32 = 15;
 const SPERRE: Duration = Duration::from_secs(600);
 
 static GESPERRT: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 
 pub struct Ablage {
     ordner: PathBuf,
+    dauer: PathBuf,
     pub tags: Mutex<HashMap<String, Value>>,
 }
 
 impl Ablage {
-    pub fn neu(ordner: PathBuf) -> Ablage {
+    pub fn neu(ordner: PathBuf, dauer: PathBuf) -> Ablage {
         Ablage {
             ordner,
+            dauer,
             tags: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The file of a tile: the offline area's copy if there is one
+    fn datei(&self, x: u32, y: u32) -> PathBuf {
+        let name = datei_name(x, y);
+        let d = self.dauer.join(&name);
+        if d.exists() {
+            d
+        } else {
+            self.ordner.join(name)
         }
     }
 }
 
-fn kachel(lat: f64, lon: f64) -> (u32, u32) {
+pub fn datei_name(x: u32, y: u32) -> String {
+    format!("{}-{}-{}.json", KACHEL_Z, x, y)
+}
+
+/// Position of an Overpass element (node, or the centre of a way/relation)
+pub fn lage(e: &Value) -> Option<(f64, f64)> {
+    let lat = e.get("lat").or_else(|| e.pointer("/center/lat")).and_then(|x| x.as_f64())?;
+    let lon = e.get("lon").or_else(|| e.pointer("/center/lon")).and_then(|x| x.as_f64())?;
+    Some((lat, lon))
+}
+
+/// "N123" / "W45" / "R6" of an Overpass element
+pub fn osm_id(e: &Value) -> Option<String> {
+    let typ = match e.get("type").and_then(|x| x.as_str()).unwrap_or("") {
+        "node" => "N",
+        "way" => "W",
+        "relation" => "R",
+        _ => return None,
+    };
+    Some(format!("{}{}", typ, e.get("id").and_then(|x| x.as_u64()).unwrap_or(0)))
+}
+
+/// Tags of a place from the stored tile at its position (offline details)
+pub fn tags_lesen(ablage: &Ablage, lat: f64, lon: f64, osm: &str) -> Option<Value> {
+    let (x, y) = kachel(lat, lon);
+    // a way's centre can sit in the neighbouring tile
+    for (dx, dy) in [(0i64, 0i64), (-1, 0), (1, 0), (0, -1), (0, 1)] {
+        let (xx, yy) = (x as i64 + dx, y as i64 + dy);
+        if xx < 0 || yy < 0 {
+            continue;
+        }
+        let text = match std::fs::read_to_string(ablage.datei(xx as u32, yy as u32)) {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        let d: Value = match serde_json::from_str(&text) {
+            Ok(d) => d,
+            Err(_) => continue,
+        };
+        for e in d.get("elements").and_then(|x| x.as_array()).into_iter().flatten() {
+            if osm_id(e).as_deref() == Some(osm) {
+                return e.get("tags").cloned();
+            }
+        }
+    }
+    None
+}
+
+pub fn kachel(lat: f64, lon: f64) -> (u32, u32) {
     let n = (1u32 << KACHEL_Z) as f64;
     let x = ((lon + 180.0) / 360.0 * n).floor().clamp(0.0, n - 1.0) as u32;
     let r = lat.to_radians();
@@ -68,7 +135,7 @@ fn kachel(lat: f64, lon: f64) -> (u32, u32) {
 }
 
 /// (s, w, n, o) of a tile
-fn rahmen(x: u32, y: u32) -> (f64, f64, f64, f64) {
+pub fn rahmen(x: u32, y: u32) -> (f64, f64, f64, f64) {
     let n = (1u32 << KACHEL_Z) as f64;
     let lon = |x: f64| x / n * 360.0 - 180.0;
     let lat = |y: f64| {
@@ -88,6 +155,12 @@ fn rahmen(x: u32, y: u32) -> (f64, f64, f64, f64) {
 /// The query for a tile; with `seit` (ISO time) only a count of the places
 /// changed since then.
 fn abfrage(r: (f64, f64, f64, f64), seit: Option<&str>) -> String {
+    abfrage_mit(r, seit, 25)
+}
+
+/// Like abfrage, with a longer server timeout for the big blocks of the
+/// offline download.
+pub fn abfrage_mit(r: (f64, f64, f64, f64), seit: Option<&str>, zeit: u32) -> String {
     let b = format!("{:.5},{:.5},{:.5},{:.5}", r.0, r.1, r.2, r.3);
     let neu = seit
         .map(|t| format!("(newer:\"{}\")", t))
@@ -98,12 +171,12 @@ fn abfrage(r: (f64, f64, f64, f64), seit: Option<&str>) -> String {
         "out center tags;"
     };
     format!(
-        "[out:json][timeout:25];(\
+        "[out:json][timeout:{z}];(\
          nwr[\"amenity\"~\"^(restaurant|cafe|bar|pub|fast_food|biergarten|ice_cream|pharmacy|toilets|drinking_water|atm|bank|fuel|post_office|charging_station)$\"]({b}){n};\
          nwr[\"shop\"]({b}){n};\
          nwr[\"tourism\"~\"^(hotel|hostel|guest_house|apartment|chalet|alpine_hut|wilderness_hut|camp_site|museum|viewpoint|attraction)$\"]({b}){n};\
          );{a}",
-        b = b, n = neu, a = aus
+        b = b, n = neu, a = aus, z = zeit
     )
 }
 
@@ -135,7 +208,7 @@ fn sperren(server: &str) {
 }
 
 /// Asks the servers in turn; Ok(raw JSON text) from the first that answers.
-fn holen(netz: &Netz, q: &str, wahl: &str) -> Result<String, String> {
+pub fn holen(netz: &Netz, q: &str, wahl: &str) -> Result<String, String> {
     let liste: Vec<&str> = if wahl.starts_with("https://") {
         vec![wahl]
     } else {
@@ -162,6 +235,9 @@ fn holen(netz: &Netz, q: &str, wahl: &str) -> Result<String, String> {
             }
         }
     }
+    if netz.eben_offline() && fehler.iter().all(|f| f.contains("Netzwerkfehler") || f.contains("Keine Verbindung")) {
+        return Err("Kein Netz".into());
+    }
     Err(format!(
         "Alle Overpass-Server sind gerade überlastet ({})",
         fehler.join("; ")
@@ -175,7 +251,7 @@ fn kurz(s: &str) -> &str {
         .unwrap_or(s)
 }
 
-fn gruppe(tags: &Value) -> Option<&'static str> {
+pub fn gruppe(tags: &Value) -> Option<&'static str> {
     let t = |k: &str| tags.get(k).and_then(|x| x.as_str()).unwrap_or("");
     match t("amenity") {
         "restaurant" | "cafe" | "bar" | "pub" | "fast_food" | "biergarten" | "ice_cream" => {
@@ -196,7 +272,7 @@ fn gruppe(tags: &Value) -> Option<&'static str> {
     }
 }
 
-fn art(tags: &Value) -> String {
+pub fn art(tags: &Value) -> String {
     let t = |k: &str| tags.get(k).and_then(|x| x.as_str()).unwrap_or("");
     for k in ["amenity", "tourism", "shop"] {
         let v = t(k);
@@ -242,7 +318,7 @@ fn alter(p: &Path) -> Option<(SystemTime, Duration)> {
     ))
 }
 
-fn speichern(datei: &Path, text: &str) {
+pub fn speichern(datei: &Path, text: &str) {
     if let Some(o) = datei.parent() {
         let _ = std::fs::create_dir_all(o);
     }
@@ -268,10 +344,12 @@ fn kachel_holen(
     pruefen: Duration,
 ) -> (Option<String>, String, Option<SystemTime>) {
     let mut fehler = String::new();
-    let datei = ablage.ordner.join(format!("{}-{}-{}.json", KACHEL_Z, x, y));
+    let datei = ablage.datei(x, y);
     let r = rahmen(x, y);
     let text = match alter(&datei) {
         Some((_, a)) if a < pruefen => std::fs::read_to_string(&datei).ok(),
+        // no network just now: the stored copy, without an error
+        Some(_) if netz.eben_offline() => std::fs::read_to_string(&datei).ok(),
         Some((t, _)) => {
             // old copy: anything new since then?
             match holen(netz, &abfrage(r, Some(&iso(t))), wahl).map(|a| anzahl(&a)) {
@@ -298,6 +376,10 @@ fn kachel_holen(
                     std::fs::read_to_string(&datei).ok()
                 }
             }
+        }
+        None if netz.eben_offline() => {
+            fehler = "Kein Netz – hier sind keine Orte gespeichert".into();
+            None
         }
         None => match holen(netz, &abfrage(r, None), wahl) {
             Ok(t) => {
@@ -389,29 +471,14 @@ pub fn laden(netz: &Netz, ablage: &Ablage, w: &Value) -> Result<Value, String> {
                 Some(g) => g,
                 None => continue,
             };
-            let lat = e
-                .get("lat")
-                .or_else(|| e.pointer("/center/lat"))
-                .and_then(|x| x.as_f64());
-            let lon = e
-                .get("lon")
-                .or_else(|| e.pointer("/center/lon"))
-                .and_then(|x| x.as_f64());
-            let (lat, lon) = match (lat, lon) {
-                (Some(a), Some(b)) => (a, b),
-                _ => continue,
+            let (lat, lon) = match lage(&e) {
+                Some(l) => l,
+                None => continue,
             };
-            let typ = match e.get("type").and_then(|x| x.as_str()).unwrap_or("") {
-                "node" => "N",
-                "way" => "W",
-                "relation" => "R",
-                _ => continue,
+            let osm = match osm_id(&e) {
+                Some(o) => o,
+                None => continue,
             };
-            let osm = format!(
-                "{}{}",
-                typ,
-                e.get("id").and_then(|x| x.as_u64()).unwrap_or(0)
-            );
             if !gesehen.insert(osm.clone()) {
                 continue;
             }

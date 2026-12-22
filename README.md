@@ -28,6 +28,35 @@ account, no own server.
 * **Navigation**: next turn with arrow and distance, remaining distance and
   time, a short vibration before turns, new route when you leave it, screen
   stays on.
+* **Offline areas**: load a city (search it, "Offline laden" in the place
+  panel – the outline comes from the search) or the visible map. Stored are
+  map tiles up to zoom 16, restaurants/shops/... with all their tags
+  (opening hours, phone, website) and an index of their names, so without
+  network the map, the places with "open now", their details and a search by
+  name still work. Kept in `~/.local/share/osmkarte/offline` until deleted
+  on the "Offline-Gebiete" page; emptying the cache leaves them alone.
+  Routes still need the network.
+
+## Offline areas in detail
+
+* Tiles only up to **zoom 16**: the
+  [OSM tile usage policy](https://operations.osmfoundation.org/policies/tiles/)
+  forbids downloading significant areas at zoom 17+ for offline use. Closer
+  in, the map shows the zoom-16 tile enlarged (Karte.qml falls back to the
+  nearest coarser tile whenever a tile cannot be had). Zoom 8–16, at most
+  6000 tiles per area – big cities get zoom 15. Downloads share the map's
+  limit of two connections to the tile server.
+* Places come from Overpass in blocks of 5×5 zoom-15 tiles (about 4 km) and
+  are split into the same per-tile files the map uses. A full server is
+  retried after 15, 30, 60 and 120 s; blocks that still fail are left out
+  and "Fortsetzen" fetches only those (and tiles older than 30 days).
+* Stored copies are renewed in place when you are online (tiles after 30
+  days, places by the usual change check). Without any connection the tile
+  server and the places answer from storage at once instead of waiting for
+  each request to fail.
+* Service commands: `offline_schaetzen`, `offline_laden` (runs in the
+  background), `offline_stand`, `offline_abbrechen`, `offline_loeschen`
+  (tiles another area also covers stay); see `dienst/src/offline.rs`.
 
 ## Servers (all public, choose in the settings)
 

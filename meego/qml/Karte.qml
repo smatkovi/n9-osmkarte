@@ -131,18 +131,35 @@ Item {
 
         Repeater {
             model: karte.kachelBasis !== "" ? karte.spalten * karte.zeilen : 0
-            Image {
+            // A tile; when it cannot be had (offline, or zoom 17+ beyond an
+            // offline area's zoom 16) the coarser tile above it, enlarged:
+            // "hoch" levels up, clipped to this tile's part of it.
+            Item {
+                id: kachel
                 property int tx: karte.ersteX + (index % karte.spalten)
                 property int ty: karte.ersteY + Math.floor(index / karte.spalten)
                 property int wx: ((tx % karte.kachelnJeAchse) + karte.kachelnJeAchse) % karte.kachelnJeAchse
+                property int hoch: 0
+                property int f: Math.pow(2, hoch)
+                property string schluessel: karte.ebene + "/" + karte.kachelZoom + "/" + wx + "/" + ty
+                onSchluesselChanged: hoch = 0
                 x: tx * karte.kachelGroesse - karte.bezugX
                 y: ty * karte.kachelGroesse - karte.bezugY
                 width: karte.kachelGroesse
                 height: karte.kachelGroesse
                 visible: ty >= 0 && ty < karte.kachelnJeAchse
-                asynchronous: true
-                smooth: karte.kachelGroesse > 256
-                source: visible ? karte.kachelBasis + "/" + karte.ebene + "/" + karte.kachelZoom + "/" + wx + "/" + ty + ".png" : ""
+                clip: hoch > 0
+                Image {
+                    x: -(kachel.wx % kachel.f) * karte.kachelGroesse
+                    y: -(kachel.ty % kachel.f) * karte.kachelGroesse
+                    width: karte.kachelGroesse * kachel.f
+                    height: karte.kachelGroesse * kachel.f
+                    asynchronous: true
+                    smooth: karte.kachelGroesse > 256 || kachel.hoch > 0
+                    source: kachel.visible ? karte.kachelBasis + "/" + karte.ebene + "/" + (karte.kachelZoom - kachel.hoch) + "/"
+                                             + Math.floor(kachel.wx / kachel.f) + "/" + Math.floor(kachel.ty / kachel.f) + ".png" : ""
+                    onStatusChanged: if (status === Image.Error && kachel.hoch < 8 && karte.kachelZoom - kachel.hoch > 0) kachel.hoch++
+                }
             }
         }
 

@@ -48,6 +48,24 @@ Page {
 
     function kartenMitte() { return { lat: karte.mitteLat(), lon: karte.mitteLon() } }
 
+    // the visible part of the map {s, w, n, o}
+    function sichtbar() {
+        return { n: K.yZuLat(karte.ursprungY, karte.zoom), s: K.yZuLat(karte.ursprungY + karte.height, karte.zoom),
+                 w: K.xZuLon(karte.ursprungX, karte.zoom), o: K.xZuLon(karte.ursprungX + karte.width, karte.zoom) }
+    }
+
+    function offlineSeite(v) {
+        pageStack.push(Qt.resolvedUrl("OfflineSeite.qml"), { vorschlag: v })
+    }
+
+    function gebietZeigen(g) {
+        if (modus === "ort") modus = route ? "route" : "karte"
+        folgen = false
+        markerSetzen()
+        karte.einpassen({ s: g.s, w: g.w, n: g.n, o: g.o }, 20, 0, 0)
+        orteTimer.restart()
+    }
+
     function sucheOeffnen(zweck) {
         pageStack.push(Qt.resolvedUrl("SuchSeite.qml"), { zweck: zweck, kartenSeite: seite })
     }
@@ -75,7 +93,10 @@ Page {
         details = null
         modus = "ort"
         karte.ortGewaehlt = -1
-        karte.zentrieren(o.lat, o.lon, Math.max(karte.zoom, 16))
+        // a city: all of it, else the place close up
+        if (!(o.rahmen && karte.einpassen({ s: o.rahmen[0], w: o.rahmen[1], n: o.rahmen[2], o: o.rahmen[3] },
+                                          40, suchleiste.height + 12, seite.height * 0.4)))
+            karte.zentrieren(o.lat, o.lon, Math.max(karte.zoom, 16))
         markerSetzen()
         detailsHolen()
     }
@@ -85,6 +106,8 @@ Page {
             return
         var w = jetzt()
         w.osm = ort.osm
+        w.lat = ort.lat         // for the stored tile when offline
+        w.lon = ort.lon
         detailsLaden = true
         var gemeint = ort.osm
         fenster.frage("details", w, function (ok, d) {
@@ -631,6 +654,15 @@ Page {
                             onClicked: { seite.favoritUmschalten(seite.ort); text = seite.istFavorit(seite.ort) ? "★" : "☆" }
                         }
                     }
+                    Button {
+                        // cities and districts come with their outline from the search
+                        visible: !!seite.ort && !!seite.ort.rahmen
+                        text: "Offline laden (Karte und Orte)"; width: 440
+                        onClicked: {
+                            var r = seite.ort.rahmen
+                            seite.offlineSeite({ name: seite.ort.name, s: r[0], w: r[1], n: r[2], o: r[3] })
+                        }
+                    }
                 }
 
                 // ---- a route
@@ -827,6 +859,7 @@ Page {
         MenuLayout {
             MenuItem { text: "Route planen"; onClicked: seite.routePlanen() }
             MenuItem { text: "Favoriten und Verlauf"; onClicked: seite.sucheOeffnen("ziel") }
+            MenuItem { text: "Offline-Gebiete"; onClicked: seite.offlineSeite(null) }
             MenuItem { text: "Einstellungen"; onClicked: pageStack.push(Qt.resolvedUrl("EinstellungenSeite.qml")) }
             MenuItem { text: "Über"; onClicked: ueber.open() }
         }

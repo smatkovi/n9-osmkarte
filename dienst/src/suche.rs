@@ -126,8 +126,17 @@ pub fn suchen(netz: &Netz, w: &Value) -> Result<Value, String> {
         if name.is_empty() {
             continue;
         }
-        aus.push(json!({ "name": name, "zusatz": zusatz, "art": art, "lat": lat, "lon": lon,
-                         "osm": photon_osm(&p) }));
+        let mut o = json!({ "name": name, "zusatz": zusatz, "art": art, "lat": lat, "lon": lon,
+                            "osm": photon_osm(&p) });
+        // extent [minLon, maxLat, maxLon, minLat] -> rahmen [s, w, n, o]
+        // (cities, districts): lets the place panel offer "Offline laden"
+        if let Some(e) = p.get("extent").and_then(|x| x.as_array()) {
+            let v: Vec<f64> = e.iter().filter_map(|x| x.as_f64()).collect();
+            if v.len() == 4 && v[3] < v[1] && v[0] < v[2] {
+                o["rahmen"] = json!([v[3], v[0], v[1], v[2]]);
+            }
+        }
+        aus.push(o);
     }
     Ok(Value::Array(aus))
 }
@@ -166,7 +175,15 @@ fn nominatim_suchen(netz: &Netz, q: &str, lat: Option<f64>, lon: Option<f64>) ->
                 _ => String::new(),
             }
         };
-        aus.push(json!({ "name": name, "zusatz": teile.join(", "), "art": art, "lat": lat, "lon": lon, "osm": osm }));
+        let mut o = json!({ "name": name, "zusatz": teile.join(", "), "art": art, "lat": lat, "lon": lon, "osm": osm });
+        // boundingbox ["s", "n", "w", "o"] as strings
+        if let Some(b) = e.get("boundingbox").and_then(|x| x.as_array()) {
+            let v: Vec<f64> = b.iter().filter_map(|x| x.as_str().and_then(|t| t.parse().ok())).collect();
+            if v.len() == 4 && v[0] < v[1] && v[2] < v[3] && (v[1] - v[0]) * (v[3] - v[2]) > 1e-6 {
+                o["rahmen"] = json!([v[0], v[2], v[1], v[3]]);
+            }
+        }
+        aus.push(o);
     }
     Ok(Value::Array(aus))
 }
@@ -181,7 +198,13 @@ pub fn umkehren(netz: &Netz, w: &Value) -> Result<Value, String> {
     match p {
         Some(p) => {
             let (name, zusatz, art) = photon_ort(&p);
-            Ok(json!({ "name": name, "zusatz": zusatz, "art": art, "osm": photon_osm(&p) }))
+            let mut stadt = text(&p, "city");
+            for k in ["town", "village", "county"] {
+                if stadt.is_empty() {
+                    stadt = text(&p, k);
+                }
+            }
+            Ok(json!({ "name": name, "zusatz": zusatz, "art": art, "osm": photon_osm(&p), "stadt": stadt }))
         }
         None => Ok(json!({ "name": "", "zusatz": "" })),
     }

@@ -15,17 +15,24 @@
 //!   nur, und die Route soll vor den Kacheln ankommen;
 //! * der Sparmodus der Oberflaeche fragt eine Zoomstufe tiefer und zeigt
 //!   doppelt so gross: ein Viertel der Kacheln.
+//!
+//! Offline-Gebiete (offline.rs) liegen dauerhaft unter
+//! ~/.local/share/osmkarte/offline/kacheln, nicht im Cache: eine Kachel von
+//! dort hat Vorrang, und wird sie online erneuert, bleibt sie dort.
+//! Kam eben gar keine Antwort aus dem Netz (Netz::eben_offline), gibt es
+//! sofort die gespeicherte Kachel oder 502 -- die Karte zeigt dann die
+//! naechstgroebere Kachel vergroessert (Karte.qml).
 
 use crate::netz::Netz;
 use crate::protokoll;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 /// Ebene -> (Server, hoechste Zoomstufe)
-fn quelle(ebene: &str) -> Option<(&'static str, u32)> {
+pub fn quelle(ebene: &str) -> Option<(&'static str, u32)> {
     match ebene {
         "osm" => Some(("https://tile.openstreetmap.org", 19)),
         "topo" => Some(("https://tile.opentopomap.org", 17)),
@@ -36,6 +43,9 @@ const GUELTIG: Duration = Duration::from_secs(30 * 86400);
 const GLEICHZEITIG: usize = 2;
 
 static PORT: OnceLock<u16> = OnceLock::new();
+/// shared by the map and the offline download: never more than two
+/// downloads from the tile servers at once (their usage policy)
+static SCHRANKE: Schranke = Schranke { frei: Mutex::new(GLEICHZEITIG), signal: Condvar::new() };
 
 struct Schranke {
     frei: Mutex<usize>,
@@ -58,7 +68,7 @@ impl Schranke {
 }
 
 /// Startet den Server beim ersten Aufruf und gibt seinen Port zurueck.
-pub fn port(ordner: PathBuf, netz: Arc<Netz>) -> Result<u16, String> {
+pub fn port(ordner: PathBuf, offline: PathBuf, netz: Arc<Netz>) -> Result<u16, String> {
     if let Some(p) = PORT.get() {
         return Ok(*p);
     }
@@ -68,15 +78,14 @@ pub fn port(ordner: PathBuf, netz: Arc<Netz>) -> Result<u16, String> {
         // ein anderer Faden war schneller
         return Ok(*PORT.get().unwrap());
     }
-    let schranke = Arc::new(Schranke { frei: Mutex::new(GLEICHZEITIG), signal: Condvar::new() });
     std::thread::spawn(move || {
         for strom in lauscher.incoming() {
             let strom = match strom {
                 Ok(s) => s,
                 Err(_) => continue,
             };
-            let (ordner, netz, schranke) = (ordner.clone(), netz.clone(), schranke.clone());
-            std::thread::spawn(move || bedienen(strom, &ordner, &netz, &schranke));
+            let (ordner, offline, netz) = (ordner.clone(), offline.clone(), netz.clone());
+            std::thread::spawn(move || bedienen(strom, &ordner, &offline, &netz, &SCHRANKE));
         }
     });
     protokoll(&format!("kacheln: lausche auf 127.0.0.1:{}", port));
@@ -115,7 +124,64 @@ fn pfad_lesen(pfad: &str) -> Option<(&'static str, u32, u32, u32)> {
     Some((ebene, z, x, y))
 }
 
-fn bedienen(strom: TcpStream, ordner: &PathBuf, netz: &Netz, schranke: &Schranke) {
+/// Path of a tile below a root (cache or offline)
+pub fn datei_pfad(wurzel: &Path, ebene: &str, z: u32, x: u32, y: u32) -> PathBuf {
+    wurzel.join(ebene).join(z.to_string()).join(x.to_string()).join(format!("{}.png", y))
+}
+
+fn alter(datei: &Path) -> Option<Duration> {
+    std::fs::metadata(datei)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| SystemTime::now().duration_since(t).ok())
+}
+
+fn ablegen(datei: &Path, daten: &[u8]) -> bool {
+    if let Some(eltern) = datei.parent() {
+        let _ = std::fs::create_dir_all(eltern);
+    }
+    let neben = datei.with_extension(format!("{}.neu", std::process::id()));
+    std::fs::write(&neben, daten).is_ok() && std::fs::rename(&neben, datei).is_ok()
+}
+
+/// Offline download of one tile into `offline`: nothing to do when the
+/// stored one is younger than `max_alter`; a fresh copy from the cache is
+/// moved over; otherwise it is downloaded. Ok(size in bytes).
+pub fn sichern(cache: &Path, offline: &Path, netz: &Netz, ebene: &str, z: u32, x: u32, y: u32,
+               max_alter: Duration) -> Result<u64, String> {
+    let ziel = datei_pfad(offline, ebene, z, x, y);
+    if let (Some(a), Ok(m)) = (alter(&ziel), std::fs::metadata(&ziel)) {
+        if a < max_alter {
+            return Ok(m.len());
+        }
+    }
+    let im_cache = datei_pfad(cache, ebene, z, x, y);
+    if alter(&im_cache).map(|a| a < max_alter).unwrap_or(false) {
+        if let Some(eltern) = ziel.parent() {
+            let _ = std::fs::create_dir_all(eltern);
+        }
+        if std::fs::rename(&im_cache, &ziel).is_ok() {
+            return Ok(std::fs::metadata(&ziel).map(|m| m.len()).unwrap_or(0));
+        }
+    }
+    let server = quelle(ebene).map(|q| q.0).ok_or("unbekannte Ebene")?;
+    SCHRANKE.betreten();
+    let geholt = netz.holen_roh(&format!("{}/{}/{}/{}.png", server, z, x, y));
+    SCHRANKE.verlassen();
+    match geholt {
+        Ok((200, daten)) if daten.starts_with(b"\x89PNG") => {
+            if !ablegen(&ziel, &daten) {
+                return Err("Kachel ließ sich nicht speichern (Speicher voll?)".into());
+            }
+            let _ = std::fs::remove_file(&im_cache);
+            Ok(daten.len() as u64)
+        }
+        Ok((s, _)) => Err(format!("Kachelserver: HTTP {}", s)),
+        Err(e) => Err(e),
+    }
+}
+
+fn bedienen(strom: TcpStream, ordner: &PathBuf, offline: &PathBuf, netz: &Netz, schranke: &Schranke) {
     let _ = strom.set_read_timeout(Some(Duration::from_secs(10)));
     let mut leser = BufReader::new(match strom.try_clone() {
         Ok(s) => s,
@@ -138,29 +204,26 @@ fn bedienen(strom: TcpStream, ordner: &PathBuf, netz: &Netz, schranke: &Schranke
         None => return antworten(strom, "404 Not Found", "text/plain", b"nein"),
     };
     let server = quelle(ebene).map(|q| q.0).unwrap_or("");
-    let datei = ordner.join(ebene).join(z.to_string()).join(x.to_string()).join(format!("{}.png", y));
+    // an offline area's tile first; renewed it stays there
+    let dort = datei_pfad(offline, ebene, z, x, y);
+    let datei = if dort.exists() { dort } else { datei_pfad(ordner, ebene, z, x, y) };
     let alt = std::fs::read(&datei).ok();
-    let frisch = std::fs::metadata(&datei)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| SystemTime::now().duration_since(t).ok())
-        .map(|a| a < GUELTIG)
-        .unwrap_or(false);
+    let frisch = alter(&datei).map(|a| a < GUELTIG).unwrap_or(false);
     if let (Some(daten), true) = (&alt, frisch) {
         return antworten(strom, "200 OK", "image/png", daten);
+    }
+    if netz.eben_offline() {
+        return match alt {
+            Some(daten) => antworten(strom, "200 OK", "image/png", &daten),
+            None => antworten(strom, "502 Bad Gateway", "text/plain", b"offline"),
+        };
     }
     schranke.betreten();
     let geholt = netz.holen_roh(&format!("{}/{}/{}/{}.png", server, z, x, y));
     schranke.verlassen();
     match geholt {
         Ok((200, daten)) if daten.starts_with(b"\x89PNG") => {
-            if let Some(eltern) = datei.parent() {
-                let _ = std::fs::create_dir_all(eltern);
-            }
-            let neben = datei.with_extension(format!("{}.neu", std::process::id()));
-            if std::fs::write(&neben, &daten).is_ok() {
-                let _ = std::fs::rename(&neben, &datei);
-            }
+            ablegen(&datei, &daten);
             antworten(strom, "200 OK", "image/png", &daten)
         }
         other => {

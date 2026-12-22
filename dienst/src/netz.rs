@@ -8,8 +8,8 @@
 use crate::protokoll;
 use serde_json::Value;
 use std::io::Read;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Eine eigene Kennung, keine geliehene: der Server soll sehen, wer fragt.
 pub const UA: &str = concat!(
@@ -20,6 +20,10 @@ pub const UA: &str = concat!(
 
 pub struct Netz {
     agent: ureq::Agent,
+    /// last time no answer came at all (no network): the tile server and
+    /// the places then use their stored copies at once instead of waiting
+    /// for every single request to fail
+    ausfall: Mutex<Option<Instant>>,
 }
 
 #[derive(Debug)]
@@ -58,7 +62,21 @@ impl Netz {
             .max_idle_connections_per_host(4)
             .redirects(3)
             .build();
-        Netz { agent }
+        Netz { agent, ausfall: Mutex::new(None) }
+    }
+
+    /// No answer at all in the last 20 seconds (offline)?
+    pub fn eben_offline(&self) -> bool {
+        self.ausfall
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map(|t| t.elapsed() < Duration::from_secs(20))
+            .unwrap_or(false)
+    }
+
+    fn ausgefallen(&self, ja: bool) {
+        let mut a = self.ausfall.lock().unwrap_or_else(|e| e.into_inner());
+        *a = if ja { Some(Instant::now()) } else { None };
     }
 
     /// Fuehrt eine Anfrage aus. HTTP-Fehlerstatus sind hier kein Fehler: der
@@ -100,9 +118,11 @@ impl Netz {
             Err(ureq::Error::Status(_, a)) => a,
             Err(ureq::Error::Transport(t)) => {
                 protokoll(&format!("netz: {} {} -> {}", methode, pfad, t));
+                self.ausgefallen(kein_netz(&t));
                 return Err(transportfehler(&t));
             }
         };
+        self.ausgefallen(false);
         let status = antwort.status();
         let ort = antwort.header("location").map(|s| s.to_string());
         let mut roh = Vec::new();
@@ -138,8 +158,12 @@ impl Netz {
         let antwort = match anfrage.call() {
             Ok(a) => a,
             Err(ureq::Error::Status(_, a)) => a,
-            Err(ureq::Error::Transport(t)) => return Err(transportfehler(&t)),
+            Err(ureq::Error::Transport(t)) => {
+                self.ausgefallen(kein_netz(&t));
+                return Err(transportfehler(&t));
+            }
         };
+        self.ausgefallen(false);
         let status = antwort.status();
         let mut roh = Vec::new();
         antwort
@@ -181,6 +205,13 @@ fn tls_einrichten() -> native_tls::TlsConnector {
 fn kurz(url: &str) -> String {
     let ohne = url.split('?').next().unwrap_or(url);
     ohne.trim_start_matches("https://").to_string()
+}
+
+/// No connection at all (no network, no name lookup) -- not a slow answer:
+/// a timeout on 2G must not make the app think it is offline.
+fn kein_netz(t: &ureq::Transport) -> bool {
+    matches!(t.kind(), ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed)
+        && !t.to_string().contains("timed out")
 }
 
 fn transportfehler(t: &ureq::Transport) -> String {

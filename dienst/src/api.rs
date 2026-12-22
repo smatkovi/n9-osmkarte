@@ -9,11 +9,13 @@
 //!   poi     {s, w, n, o, wochentag, minute, server} places on the map, see poi.rs
 //!   orte_lesen / orte_schreiben  favourites and recent places (JSON list)
 //!   einst_lesen / einst_schreiben settings (defaults filled in)
-//!   kacheln_groesse / kacheln_leeren
+//!   kacheln_groesse / kacheln_leeren   the cache only, not the offline areas
+//!   offline_schaetzen / offline_laden / offline_stand / offline_abbrechen /
+//!   offline_loeschen                   offline areas, see offline.rs
 
 use crate::ablage::Ablage;
 use crate::netz::Netz;
-use crate::{details, kacheln, poi, route, suche};
+use crate::{details, kacheln, offline, poi, route, suche};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -21,27 +23,45 @@ pub struct Kontext {
     pub ablage: Ablage,
     pub netz: Arc<Netz>,
     pub orte: poi::Ablage,
+    pub offline: Arc<offline::Offline>,
 }
 
 impl Kontext {
     pub fn neu(ablage: Ablage) -> Kontext {
-        let orte = poi::Ablage::neu(ablage.cache.join("orte"));
-        Kontext { ablage, netz: Arc::new(Netz::neu()), orte }
+        let off = offline::Offline::neu(ablage.daten.join("offline"), ablage.kacheln(), ablage.cache.join("orte"));
+        let orte = poi::Ablage::neu(ablage.cache.join("orte"), off.orte());
+        Kontext { ablage, netz: Arc::new(Netz::neu()), orte, offline: Arc::new(off) }
     }
 }
 
 pub fn bearbeiten(k: &Kontext, befehl: &str, w: &Value) -> Result<Value, String> {
     match befehl {
         "start" => {
-            let port = kacheln::port(k.ablage.kacheln(), k.netz.clone())?;
+            let port = kacheln::port(k.ablage.kacheln(), k.offline.kacheln(), k.netz.clone())?;
             Ok(json!({ "port": port }))
         }
-        "suche" => suche::suchen(&k.netz, w),
+        "suche" => {
+            // without network: the names of the places of the offline areas
+            let text = w.get("text").and_then(|x| x.as_str()).unwrap_or("");
+            let (lat, lon) = (w.get("lat").and_then(|x| x.as_f64()), w.get("lon").and_then(|x| x.as_f64()));
+            match suche::suchen(&k.netz, w) {
+                Ok(v) => Ok(v),
+                Err(e) => {
+                    let t = offline::suchen(&k.offline, text, lat, lon);
+                    if t.is_empty() { Err(e) } else { Ok(Value::Array(t)) }
+                }
+            }
+        }
         "umkehr" => suche::umkehren(&k.netz, w),
         "route" => route::planen(&k.netz, w),
         "details" => {
             let osm = w.get("osm").and_then(|x| x.as_str()).unwrap_or("");
-            let bekannt = k.orte.tags.lock().unwrap_or_else(|e| e.into_inner()).get(osm).cloned();
+            let mut bekannt = k.orte.tags.lock().unwrap_or_else(|e| e.into_inner()).get(osm).cloned();
+            // not on the map just now: from the stored tile (offline too)
+            if let (None, Some(lat), Some(lon)) = (&bekannt, w.get("lat").and_then(|x| x.as_f64()),
+                                                   w.get("lon").and_then(|x| x.as_f64())) {
+                bekannt = poi::tags_lesen(&k.orte, lat, lon, osm);
+            }
             details::holen(&k.netz, w, bekannt)
         }
         "poi" => poi::laden(&k.netz, &k.orte, w),
@@ -69,6 +89,15 @@ pub fn bearbeiten(k: &Kontext, befehl: &str, w: &Value) -> Result<Value, String>
             let _ = std::fs::remove_dir_all(k.ablage.cache.join("orte"));
             Ok(json!({}))
         }
+        "offline_schaetzen" => offline::schaetzen(w),
+        "offline_laden" => offline::laden(&k.offline, &k.netz, w),
+        "offline_stand" => {
+            let mut s = offline::stand(&k.offline);
+            s["bytes"] = json!(offline::groesse(&k.offline));
+            Ok(s)
+        }
+        "offline_abbrechen" => Ok(offline::abbrechen(&k.offline)),
+        "offline_loeschen" => offline::loeschen(&k.offline, w),
         _ => Err(format!("Unbekannter Befehl: {}", befehl)),
     }
 }
