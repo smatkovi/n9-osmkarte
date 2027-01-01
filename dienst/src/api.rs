@@ -194,6 +194,8 @@ fn einstellungen(k: &Kontext) -> Value {
         "art": "fuss",               // fuss | rad | auto | oev
         "oev_quelle": "auto",        // auto | online | offline
         "vibration": true,           // short buzz before a turn
+        "ansage": "de",              // spoken turns: de | en | aus
+        "fahrt3d": true,             // tilted map while navigating
         "wach": true,                // screen stays on while navigating
         "sparsam": false,            // half the tiles (one zoom level lower)
         "overpass": "auto",          // auto (all servers in turn) or one URL

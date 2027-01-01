@@ -18,6 +18,7 @@ mkdir -p "$STAGE/opt/osmkarte/bin" "$STAGE/opt/osmkarte/qml" "$STAGE/usr/share/a
          "$STAGE/usr/share/icons/hicolor/80x80/apps" "$STAGE/DEBIAN"
 install -m 755 build/meego/osmkarte build/meego/osm-dienst "$STAGE/opt/osmkarte/bin/"
 install -m 644 meego/qml/*.qml meego/qml/*.js "$STAGE/opt/osmkarte/qml/"
+cp -r meego/qml/pfeile meego/qml/ansagen "$STAGE/opt/osmkarte/qml/"
 install -m 644 meego/paket/osmkarte.desktop "$STAGE/usr/share/applications/"
 install -m 644 icons/icon-80.png "$STAGE/usr/share/icons/hicolor/80x80/apps/osmkarte.png"
 install -m 644 meego/paket/_aegis "$STAGE/DEBIAN/_aegis"

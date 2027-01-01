@@ -13,7 +13,11 @@ import "karte.js" as K
 //   of the data, for 2G.
 Item {
     id: karte
-    clip: true
+    clip: !eingebettet
+
+    // true inside the driving view, which turns and tilts this whole item:
+    // no clipping (a turned clip is slow), no touch, no credits of its own.
+    property bool eingebettet: false
 
     property int zoom: 14
     property real mitteX: 0          // world pixels of the zoom level
@@ -52,6 +56,15 @@ Item {
     property real bezugX: 0
     property real bezugY: 0
     property variant strecken: []
+    // Middle relative to the reference point, computed in double precision:
+    // world pixels do not fit a float (qreal on ARM) exactly, at zoom 18 they
+    // move in steps of 4. Only the driving view needs it, it glides.
+    property real feinX: 0
+    property real feinY: 0
+    function fein(lat, lon) {
+        feinX = K.lonZuX(lon, zoom) - bezugX
+        feinY = K.latZuY(lat, zoom) - bezugY
+    }
     property real meterJePixel: 156543.03 * Math.cos(mitteLat() * Math.PI / 180) / Math.pow(2, zoom)
 
     function mitteLat() { return K.yZuLat(mitteY, zoom) }
@@ -76,6 +89,7 @@ Item {
         mitteY = K.latZuY(lat, zoom)
         // far from the reference point: new one (float precision)
         neuBezug()
+        fein(lat, lon)
     }
 
     // keep the zoom, only move (navigation follows the position)
@@ -84,6 +98,7 @@ Item {
         mitteY = K.latZuY(lat, zoom)
         if (Math.abs(mitteX - bezugX) > 20000 || Math.abs(mitteY - bezugY) > 20000)
             neuBezug()
+        fein(lat, lon)
     }
 
     // oben/unten: pixels covered by the search bar and the bottom panel;
@@ -125,8 +140,8 @@ Item {
 
     Item {
         id: ebeneItem
-        x: karte.bezugX - karte.ursprungX
-        y: karte.bezugY - karte.ursprungY
+        x: karte.eingebettet ? karte.width / 2 - karte.feinX : karte.bezugX - karte.ursprungX
+        y: karte.eingebettet ? karte.height / 2 - karte.feinY : karte.bezugY - karte.ursprungY
         transform: Scale { id: zwick; origin.x: 0; origin.y: 0; xScale: 1; yScale: 1 }
 
         Repeater {
@@ -276,6 +291,7 @@ Item {
     PinchArea {
         id: zwicken
         anchors.fill: parent
+        enabled: !karte.eingebettet
         property bool laeuft: false
         onPinchStarted: {
             laeuft = true
@@ -302,6 +318,7 @@ Item {
         MouseArea {
             id: maus
             anchors.fill: parent
+            enabled: !karte.eingebettet
             property real letzteX
             property real letzteY
             property real weg: 0
@@ -360,7 +377,7 @@ Item {
 
     Text {
         anchors { right: parent.right; bottom: parent.bottom; margins: 4 }
-        visible: karte.kachelBasis !== ""
+        visible: karte.kachelBasis !== "" && !karte.eingebettet
         text: karte.ebene === "topo" ? "© OpenStreetMap-Mitwirkende, SRTM | © OpenTopoMap (CC-BY-SA)"
                                      : "© OpenStreetMap-Mitwirkende"
         color: "#444444"

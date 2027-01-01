@@ -104,6 +104,15 @@ Page {
             }
 
             Ueberschrift { text: "Navigation" }
+            Text { text: "Ansagen"; font.pixelSize: 22; color: "#333" }
+            ButtonRow {
+                width: parent.width
+                checkedButton: seite.e("ansage") === "aus" ? aAus : (seite.e("ansage") === "en" ? aEn : aDe)
+                Button { id: aDe; text: "Deutsch"; onClicked: fenster.einstSetzen("ansage", "de") }
+                Button { id: aEn; text: "English"; onClicked: fenster.einstSetzen("ansage", "en") }
+                Button { id: aAus; text: "Aus"; onClicked: fenster.einstSetzen("ansage", "aus") }
+            }
+            Schalter { text: "Karte beim Fahren gekippt (3D)"; checked: seite.e("fahrt3d") !== false; onUmgeschaltet: fenster.einstSetzen("fahrt3d", an) }
             Schalter { text: "Vibration vor dem Abbiegen"; checked: seite.e("vibration") === true; onUmgeschaltet: fenster.einstSetzen("vibration", an) }
             Schalter { text: "Bildschirm bleibt an"; checked: seite.e("wach") === true; onUmgeschaltet: fenster.einstSetzen("wach", an) }
 

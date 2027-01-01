@@ -36,6 +36,15 @@ Page {
     property int abweichungen: 0
     property real letzteNeuberechnung: 0
     property bool angekommen: false
+    property bool fahrAnsicht: navigiert && !uebersicht   // the driving view
+    property bool uebersicht: false     // navigating, but looking at the normal map
+    property real hierLat: 0            // the position the navigation works with
+    property real hierLon: 0
+    property real hierTempo: 0
+    property real hierRichtung: -1
+    property bool vorfuehrung: false    // riding along the route without GPS
+    property real vorfuehrWeg: 0
+    property bool gpsFrisch: false
 
     // places on the map
     property variant alleOrte: []
@@ -368,7 +377,8 @@ Page {
             karte.linien = [{ farbe: K.BLAU, breite: art === "auto" ? 9 : 7, punkte: r.karte }]
             if (modus === "navi") {
                 N.laden(r)
-                fort = N.fortschritt(fenster.standortLat, fenster.standortLon)
+                fort = N.fortschritt(hierLat, hierLon)
+                fahr.neueRoute()
             } else if (!neuBerechnung) {
                 // the route panel with the profile takes up to 55 % below
                 karte.einpassen(K.rahmenUm(r.karte), 60, suchleiste.height + 12, seite.height * 0.55)
@@ -470,17 +480,54 @@ Page {
         N.laden(route)
         modus = "navi"
         angekommen = false
+        uebersicht = false
         abweichungen = 0
         folgen = true
+        hierLat = route.linie[0][0]; hierLon = route.linie[0][1]
+        hierTempo = 0; hierRichtung = -1
         markerSetzen()
         if (fenster.einst.wach) System.wachHalten(true)
         karte.zentrieren(fenster.standortDa ? fenster.standortLat : route.linie[0][0],
                          fenster.standortDa ? fenster.standortLon : route.linie[0][1],
                          art === "auto" ? 16 : 17)
+        fort = N.fortschritt(hierLat, hierLon)
+        fahr.neueRoute()
+        sagen("start")
         if (fenster.standortDa) neuerStandort()
     }
 
+    // the same ride without moving: along the route at a usual speed
+    function vorfuehren() {
+        vorfuehrung = true
+        vorfuehrWeg = 0
+        navigationStart()
+    }
+    Timer {
+        interval: 1000; repeat: true
+        running: seite.vorfuehrung && seite.navigiert && !seite.angekommen && !seite.routeLaedt
+        onTriggered: {
+            var v = seite.art === "auto" ? 13 : (seite.art === "rad" ? 5 : 1.4)
+            seite.vorfuehrWeg += v
+            var p = N.punktBei(seite.vorfuehrWeg)
+            seite.fahren(p[0], p[1], v, N.kursBei(seite.vorfuehrWeg), 5)
+        }
+    }
+    Timer {      // no position for a while: say so on the strip
+        id: gpsWache
+        interval: 8000
+        onTriggered: seite.gpsFrisch = false
+    }
+
+    function sagen(satz) {
+        if (satz === "" || fenster.einst.ansage === "aus") return
+        if (stimme.status === Loader.Ready)
+            stimme.item.sagen(Qt.resolvedUrl("ansagen/" + (fenster.einst.ansage || "de") + "/" + satz + ".mp3"))
+    }
+    Loader { id: stimme; source: typeof probeHochkant === "undefined" ? "Stimme.qml" : "" }
+
     function navigationEnde() {
+        vorfuehrung = false
+        uebersicht = false
         System.wachHalten(false)
         N.leeren()
         fort = null
@@ -497,9 +544,18 @@ Page {
             planen()
             return
         }
-        if (modus !== "navi" || !route)
+        if (modus !== "navi" || !route || vorfuehrung)
             return
-        var f = N.fortschritt(fenster.standortLat, fenster.standortLon)
+        gpsFrisch = true
+        gpsWache.restart()
+        fahren(fenster.standortLat, fenster.standortLon, fenster.standortTempo, fenster.standortRichtung, fenster.standortGenau)
+    }
+
+    function fahren(lat, lon, tempo, richtung, genauigkeit) {
+        hierLat = lat; hierLon = lon
+        hierRichtung = richtung
+        hierTempo = tempo
+        var f = N.fortschritt(lat, lon)
         if (!f) return
         fort = f
         var schritt = f.naechster >= 0 ? route.schritte[f.naechster] : null
@@ -507,10 +563,15 @@ Page {
         if (schritt && schritt.art === "ziel" && f.bis < 20) {
             if (!angekommen) {
                 angekommen = true
+                sagen("angekommen")
                 if (fenster.einst.vibration) System.vibrieren()
             }
             return
         }
+        // the spoken hint: early enough to finish the sentence before the turn
+        if (f.abweichung < 40)
+            sagen(N.ansage(f, schritt, art === "auto" ? [500, 200] : (art === "rad" ? [200, 50] : [50]),
+                           Math.max(art === "fuss" ? 12 : 20, tempo * 4)))
         // buzz before a turn
         var vorlauf = art === "auto" ? 150 : (art === "rad" ? 50 : 25)
         if (schritt && fenster.einst.vibration && f.bis < vorlauf
@@ -518,14 +579,15 @@ Page {
             System.vibrieren()
         // off the route: three positions in a row clearly away -> new route
         var grenze = art === "auto" ? 60 : (art === "rad" ? 40 : 30)
-        var genau = fenster.standortGenau > 0 ? fenster.standortGenau : 20
+        var genau = genauigkeit > 0 ? genauigkeit : 20
         if (f.abweichung > grenze + Math.min(genau, 50)) {
             abweichungen++
             var jetztMs = new Date().getTime()
             if (abweichungen >= 3 && !routeLaedt && jetztMs - letzteNeuberechnung > 15000) {
                 letzteNeuberechnung = jetztMs
                 abweichungen = 0
-                routeAnfragen({ lat: fenster.standortLat, lon: fenster.standortLon }, true)
+                sagen("neu")
+                routeAnfragen({ lat: lat, lon: lon }, true)
             }
         } else {
             abweichungen = 0
@@ -634,6 +696,7 @@ Page {
     // ----------------------------------------------------- buttons on the map
 
     Column {
+        visible: !seite.fahrAnsicht
         anchors { right: parent.right; rightMargin: 12; bottom: seite.kartenWahl !== "" ? wahlUnten.top : unten.top; bottomMargin: 12 }
         spacing: 12
         RundKnopf { text: "+"; onGeklickt: karte.zoomen(karte.zoom + 1, karte.width / 2, karte.height / 2) }
@@ -657,7 +720,7 @@ Page {
 
     Rectangle {
         id: banner
-        visible: seite.navigiert
+        visible: seite.navigiert && !seite.fahrAnsicht
         anchors { top: parent.top; left: parent.left; right: parent.right }
         height: Math.max(110, bannerText.height + 30)
         color: "#1d3557"
@@ -902,9 +965,61 @@ Page {
                             onClicked: pageStack.push(Qt.resolvedUrl("SchritteSeite.qml"),
                                                       { route: seite.route, aktuell: seite.fort ? seite.fort.naechster : -1 })
                         }
-                        Button { text: "Beenden"; width: 160; onClicked: seite.navigationEnde() }
+                        Button { text: "Beenden"; width: 140; onClicked: seite.navigationEnde() }
+                        Button { text: "Zur Fahrt"; width: 150; onClicked: seite.uebersicht = false }
                     }
                 }
+            }
+        }
+    }
+
+    // -------------------------------------------------- the driving view
+
+    FahrAnsicht {
+        id: fahr
+        anchors.fill: parent
+        visible: seite.fahrAnsicht
+        property int k: seite.fort ? seite.fort.naechster : -1
+        fort: seite.fort
+        schritt: seite.route && k >= 0 ? seite.route.schritte[k] : null
+        schrittJetzt: seite.route && k > 0 ? seite.route.schritte[k - 1] : null
+        art: seite.art
+        neuBerechnung: seite.routeLaedt
+        angekommen: seite.angekommen
+        zielName: seite.ziel ? seite.ziel.name : ""
+        gps: seite.gpsFrisch || seite.vorfuehrung
+        lat: seite.hierLat; lon: seite.hierLon
+        richtung: seite.hierRichtung
+        tempo: seite.hierTempo
+        dreiD: fenster.einst.fahrt3d !== false
+        kachelBasis: fenster.kachelBasis
+        ebene: fenster.einst.ebene || "osm"
+        drive: System.driveBilder()
+        onMenue: fahrMenue.open()
+        onKarteAngetippt: {
+            seite.folgen = false
+            karte.zentrieren(seite.hierLat, seite.hierLon, 16)
+            seite.uebersicht = true
+        }
+        onWiederholen: if (seite.angekommen) seite.sagen("angekommen")
+                       else if (seite.fort) seite.sagen(N.wiederholung(seite.fort, fahr.schritt))
+    }
+    Menu {
+        id: fahrMenue
+        visualParent: pageStack
+        MenuLayout {
+            MenuItem { text: "Navigation beenden"; onClicked: seite.navigationEnde() }
+            MenuItem {
+                text: "Schritte"
+                onClicked: pageStack.push(Qt.resolvedUrl("SchritteSeite.qml"), { route: seite.route, aktuell: seite.fort ? seite.fort.naechster : -1 })
+            }
+            MenuItem {
+                text: fenster.einst.fahrt3d !== false ? "Karte flach (2D)" : "Karte gekippt (3D)"
+                onClicked: fenster.einstSetzen("fahrt3d", fenster.einst.fahrt3d === false)
+            }
+            MenuItem {
+                text: fenster.einst.ansage === "aus" ? "Ansagen einschalten" : "Ansagen ausschalten"
+                onClicked: fenster.einstSetzen("ansage", fenster.einst.ansage === "aus" ? "de" : "aus")
             }
         }
     }
@@ -1028,6 +1143,7 @@ Page {
         id: hauptMenue
         MenuLayout {
             MenuItem { text: "Route planen"; onClicked: seite.routePlanen() }
+            MenuItem { text: "Route vorführen"; visible: seite.modus === "route" && seite.art !== "oev" && !!seite.route; onClicked: seite.vorfuehren() }
             MenuItem { text: "Favoriten und Verlauf"; onClicked: seite.sucheOeffnen("ziel") }
             MenuItem { text: "Offline-Gebiete"; onClicked: seite.offlineSeite(null) }
             MenuItem { text: "Einstellungen"; onClicked: pageStack.push(Qt.resolvedUrl("EinstellungenSeite.qml")) }

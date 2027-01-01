@@ -9,7 +9,9 @@ import "karte.js" as K
 PageStackWindow {
     id: fenster
     initialPage: kartenSeite
-    showStatusBar: true
+    showStatusBar: !(kartenSeite.fahrAnsicht && pageStack.currentPage === kartenSeite)
+
+    showToolBar: !(kartenSeite.navigiert && pageStack.currentPage === kartenSeite)
 
     property variant einst: ({})
     property bool einstDa: false
@@ -21,6 +23,7 @@ PageStackWindow {
     property real standortLon: 0
     property real standortGenau: 0
     property real standortRichtung: -1
+    property real standortTempo: 0       // m/s
     property real letzteLat: 0
     property real letzteLon: 0
     property string gpsZustand: "aus"    // aus | sucht | da
@@ -59,6 +62,7 @@ PageStackWindow {
                 fenster.letzteLat = lat
                 fenster.letzteLon = lon
             }
+            fenster.standortTempo = position.speedValid ? position.speed : 0
             fenster.standortLat = lat
             fenster.standortLon = lon
             fenster.standortGenau = position.horizontalAccuracyValid ? position.horizontalAccuracy : 0

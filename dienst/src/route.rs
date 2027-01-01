@@ -37,6 +37,10 @@ struct Schritt {
     laenge: f64,
     dauer: f64,
     idx: usize,
+    /// name of the street after this step, empty when the server has none
+    strasse: String,
+    /// roundabout: which exit, 0 = unknown
+    ausfahrt: i64,
 }
 
 struct Roh {
@@ -110,16 +114,17 @@ fn offline(wege: &std::path::Path, punkte: &[(f64, f64)], art: &str) -> Result<R
     let n = e.punkte.len();
     let anfang = luftlinie_richtung(e.punkte[0], e.punkte[1.min(n - 1)]);
     let gehen = if art == "rad" { "losfahren" } else { "losgehen" };
-    let mut marken: Vec<(usize, String, &'static str, Option<f64>)> =
-        vec![(0, format!("Richtung {} {}", himmelsrichtung(anfang), gehen), "start", Some(0.0))];
-    marken.extend(e.schritte.into_iter().filter(|s| s.0 > 0 && s.0 < n - 1));
-    marken.push((n - 1, "Ziel erreicht".into(), "ziel", None));
+    let mut marken: Vec<(usize, String, &'static str, Option<f64>, i64)> =
+        vec![(0, format!("Richtung {} {}", himmelsrichtung(anfang), gehen), "start", Some(0.0), 0)];
+    marken.extend(e.schritte.into_iter().filter(|s| s.0 > 0 && s.0 < n - 1).map(|s| (s.0, s.1, s.2, s.3, 0)));
+    marken.push((n - 1, "Ziel erreicht".into(), "ziel", None, 0));
     let mut schritte = Vec::new();
     for (i, m) in marken.iter().enumerate() {
         let bis = marken.get(i + 1).map(|x| kum[x.0]).unwrap_or(kum[m.0]);
         let laenge = (bis - kum[m.0]).max(0.0);
         schritte.push(Schritt { text: m.1.clone(), vorher: String::new(), art: m.2, pfeil: m.3, laenge,
-                                dauer: e.dauer * laenge / gesamt, idx: m.0 });
+                                dauer: e.dauer * laenge / gesamt, idx: m.0,
+                                strasse: String::new(), ausfahrt: m.4 });
     }
     Ok(Roh { punkte: e.punkte, schritte, laenge: e.laenge.max(gesamt.min(e.laenge + 1.0)), dauer: e.dauer,
              hoehen_je_punkt: true, hoehen: e.hoehen, auf: None })
@@ -202,8 +207,8 @@ fn brouter(netz: &Netz, punkte: &[(f64, f64)], art: &str) -> Result<Roh, String>
     }
     let anfang = luftlinie_richtung(roh.punkte[0], roh.punkte[1.min(roh.punkte.len() - 1)]);
     let gehen = if art == "rad" { "losfahren" } else { "losgehen" };
-    let mut marken: Vec<(usize, String, &'static str, Option<f64>)> =
-        vec![(0, format!("Richtung {} {}", himmelsrichtung(anfang), gehen), "start", Some(0.0))];
+    let mut marken: Vec<(usize, String, &'static str, Option<f64>, i64)> =
+        vec![(0, format!("Richtung {} {}", himmelsrichtung(anfang), gehen), "start", Some(0.0), 0)];
     for h in p.get("voicehints").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
         let idx = h.get(0).and_then(|x| x.as_u64()).unwrap_or(0) as usize;
         let befehl = h.get(1).and_then(|x| x.as_i64()).unwrap_or(1);
@@ -212,9 +217,9 @@ fn brouter(netz: &Netz, punkte: &[(f64, f64)], art: &str) -> Result<Roh, String>
             continue;
         }
         let (text, art, pfeil) = brouter_text(befehl, ausfahrt);
-        marken.push((idx, text, art, pfeil));
+        marken.push((idx, text, art, pfeil, ausfahrt.abs()));
     }
-    marken.push((roh.punkte.len() - 1, "Ziel erreicht".into(), "ziel", None));
+    marken.push((roh.punkte.len() - 1, "Ziel erreicht".into(), "ziel", None, 0));
     for (i, m) in marken.iter().enumerate() {
         let bis = marken.get(i + 1).map(|n| kum[n.0]).unwrap_or(kum[m.0]);
         let laenge = (bis - kum[m.0]).max(0.0);
@@ -226,6 +231,8 @@ fn brouter(netz: &Netz, punkte: &[(f64, f64)], art: &str) -> Result<Roh, String>
             laenge,
             dauer: roh.dauer * laenge / gesamt,
             idx: m.0,
+            strasse: String::new(),
+            ausfahrt: m.4,
         });
     }
     Ok(roh)
@@ -334,7 +341,9 @@ fn valhalla(netz: &Netz, basis: &str, punkte: &[(f64, f64)], art: &str, berge: f
             let text = m.get("instruction").and_then(|x| x.as_str()).unwrap_or("").to_string();
             let vorher = m.get("verbal_pre_transition_instruction").and_then(|x| x.as_str())
                 .unwrap_or("").to_string();
-            roh.schritte.push(Schritt { text, vorher, art, pfeil, laenge, dauer, idx });
+            let strasse = m.pointer("/street_names/0").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let ausfahrt = m.get("roundabout_exit_count").and_then(|x| x.as_i64()).unwrap_or(0);
+            roh.schritte.push(Schritt { text, vorher, art, pfeil, laenge, dauer, idx, strasse, ausfahrt });
         }
     }
     // only the last leg's arrival is the destination
@@ -424,6 +433,8 @@ fn osrm(netz: &Netz, punkte: &[(f64, f64)], art: &str) -> Result<Roh, String> {
                 laenge: s.get("distance").and_then(|x| x.as_f64()).unwrap_or(0.0),
                 dauer: s.get("duration").and_then(|x| x.as_f64()).unwrap_or(0.0),
                 idx,
+                strasse: s.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                ausfahrt: s.pointer("/maneuver/exit").and_then(|x| x.as_i64()).unwrap_or(0),
             });
         }
     }
@@ -590,6 +601,7 @@ fn ausgeben(roh: Roh, server: &str, art: &str) -> Value {
         json!({
             "text": s.text, "vorher": s.vorher, "art": s.art, "pfeil": s.pfeil,
             "laenge": s.laenge.round(), "dauer": s.dauer.round(), "idx": i,
+            "strasse": s.strasse, "ausfahrt": s.ausfahrt,
             "lat": runden(p.0), "lon": runden(p.1),
         })
     }).collect();

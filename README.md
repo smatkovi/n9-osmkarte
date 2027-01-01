@@ -48,9 +48,16 @@ account, no own server.
   departures itself – Vienna (VOR + ÖBB, 132 MB download) becomes 21 MB,
   a search takes half a second on a PC. Used automatically without network
   or always ("Nur Fahrplan am Telefon" in the settings).
-* **Navigation**: next turn with arrow and distance, remaining distance and
-  time, a short vibration before turns, new route when you leave it, screen
-  stays on.
+* **Navigation** with a driving view laid out like Nokia Drive on the N9:
+  turn bar with arrow and distance, the map turning with the direction of
+  travel and tilted (2D/3D in its menu), remaining distance and speed at the
+  bottom, arrival time and metres still to climb above them. The zoom
+  follows the speed, with its own steps for bike, foot and car. Tap the map
+  for the normal map, tap the turn bar to hear the hint again. Short
+  vibration before turns, new route when you leave it, screen stays on.
+* **Spoken turn hints** in German or English, recorded in advance (109
+  sentences each), so they work offline. "Route vorführen" in the menu rides
+  along a planned route without GPS.
 * **Offline areas**: load a city (search it, "Offline laden" in the place
   panel – the outline comes from the search) or the visible map. Stored are
   map tiles up to zoom 16, restaurants/shops/... with all their tags
@@ -201,6 +208,8 @@ are not seen by that check; they go at the next full reload.
 
     tools/build-meego.sh        # Rust service + Qt UI -> build/meego/
     tools/build-deb.sh          # -> build/osmkarte_<version>_armel.deb
+    tools/make-arrows.py        # turn pictures, only after changing them
+    tools/make-voice.py         # spoken hints (piper-tts), ditto
     (cd dienst && cargo test)   # service tests
     tools/probe.sh 'js:...' warte:3000 bild:/tmp/a.png   # PC preview
 
@@ -210,6 +219,11 @@ and Rust with the musl cross toolchains (`tools/toolchain.sh`).
 GPS check on the phone: `/opt/osmkarte/bin/osmkarte --gps-test`.
 
 ## Data
+
+Turn pictures: own drawings. If Nokia Drive is installed on the phone, the
+driving view shows Drive's pictures from there; they are not part of this
+repository or the package. Voices: Piper "Thorsten" (CC0) and "Kristin"
+(public domain LibriVox recordings).
 
 © OpenStreetMap contributors (ODbL). Tiles: OpenStreetMap, OpenTopoMap
 (CC-BY-SA). Search: Photon, Nominatim. Routes: BRouter, Valhalla and OSRM

@@ -1,6 +1,7 @@
 #include "System.h"
 
 #include <QDBusConnection>
+#include <QFile>
 #include <QDBusMessage>
 #include <QDBusPendingCall>
 #include <QVariantMap>
@@ -31,6 +32,16 @@ void System::wachHalten(bool an)
 #else
     Q_UNUSED(an);
 #endif
+}
+
+QString System::driveBilder() const
+{
+    QString d = QString::fromLocal8Bit(qgetenv("OSMKARTE_DRIVE"));
+    if (d.isEmpty())
+        d = QLatin1String("/usr/lib/drive-qml/resources");
+    if (!QFile::exists(d + QLatin1String("/maneuverArrows/6.png")))
+        return QString();
+    return QLatin1String("file://") + d + QLatin1Char('/');
 }
 
 void System::vibrieren()

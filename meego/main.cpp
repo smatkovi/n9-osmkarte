@@ -13,13 +13,17 @@
 #include <QDateTime>
 #include <QDeclarativeContext>
 #include <QDeclarativeEngine>
+#include <QDeclarativeExpression>
+#include <QDeclarativeItem>
 #include <QDeclarativeView>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QInputContext>
+#include <QPixmap>
 #include <QInputContextFactory>
 #include <QStringList>
+#include <QTime>
 #include <QTimer>
 #include <QGeoPositionInfoSource>
 #include <QMeeGoGraphicsSystemHelper>
@@ -106,6 +110,57 @@ private:
     QGeoPositionInfoSource *m_quelle;
 };
 
+// --probe STEPS...: drives the app from the command line, for tests on the
+// phone:  wait:MS   js:EXPRESSION   shot:FILE.png   fps (since the last one)
+class Probe : public QObject
+{
+    Q_OBJECT
+public:
+    Probe(QDeclarativeView *v, const QStringList &s) : m_v(v), m_s(s), m_bilder(0)
+    {
+        v->viewport()->installEventFilter(this);
+        m_zeit.start();
+        QTimer::singleShot(1500, this, SLOT(weiter()));
+    }
+    bool eventFilter(QObject *, QEvent *e)
+    {
+        if (e->type() == QEvent::Paint)
+            ++m_bilder;
+        return false;
+    }
+private slots:
+    void weiter()
+    {
+        int warten = 30;
+        if (m_s.isEmpty()) {
+            qApp->quit();
+            return;
+        }
+        const QString s = m_s.takeFirst();
+        if (s.startsWith(QLatin1String("wait:"))) {
+            warten = s.mid(5).toInt();
+        } else if (s.startsWith(QLatin1String("js:"))) {
+            QDeclarativeExpression x(QDeclarativeEngine::contextForObject(m_v->rootObject()), m_v->rootObject(), s.mid(3));
+            const QVariant r = x.evaluate();
+            std::printf("probe: %s => %s\n", qPrintable(s.mid(3, 60)),
+                        qPrintable(x.hasError() ? x.error().toString() : r.toString()));
+        } else if (s.startsWith(QLatin1String("shot:"))) {
+            std::printf("probe: shot %d\n", int(QPixmap::grabWindow(m_v->winId()).save(s.mid(5))));
+        } else if (s == QLatin1String("fps")) {
+            std::printf("probe: %.1f frames/s\n", m_bilder * 1000.0 / qMax(1, m_zeit.elapsed()));
+            m_bilder = 0;
+            m_zeit.restart();
+        }
+        std::fflush(stdout);
+        QTimer::singleShot(warten, this, SLOT(weiter()));
+    }
+private:
+    QDeclarativeView *m_v;
+    QStringList m_s;
+    int m_bilder;
+    QTime m_zeit;
+};
+
 int main(int argc, char *argv[])
 {
     sitzungsBusSetzen();
@@ -152,6 +207,9 @@ int main(int argc, char *argv[])
     view.setResizeMode(QDeclarativeView::SizeRootObjectToView);
     view.setSource(QUrl::fromLocalFile(wurzel + QLatin1String("/qml/main.qml")));
     view.showFullScreen();
+    const QStringList args = app.arguments();
+    if (args.size() > 2 && args.at(1) == QLatin1String("--probe"))
+        new Probe(&view, args.mid(2));
     return app.exec();
 }
 
